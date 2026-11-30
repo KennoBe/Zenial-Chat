@@ -208,6 +208,9 @@ function A:RefreshIdentity()
  if previous and previous~=signature then
   local function marker(conv)
    if not conv then return end
+   -- Several changes without a real line between them leave one note, the latest.
+   local last=conv.messages and conv.messages[#conv.messages]
+   if last and last.context==true and tostring(last.id):find('^context:')then self.store:RemoveMessage(conv.key,last.id)end
    self.serial=self.serial+1;self.store:Append(conv,{id='context:'..self.session..':'..self.serial,at=now(),sender='',text=Z.L and Z.L('Gruppenzusammensetzung geändert','Group composition changed')or'Group composition changed',context=true,outgoing=false},true)
   end
   marker(previousConversation)
@@ -362,6 +365,7 @@ end
 function A:Access(c)
  if type(c)~='table'then return false,false end
  if c.kind=='XFACTION'then return true,false,'xfaction'end
+ if groups[c.kind]and(c.kind~=self.groupKind or c.scope~=(self.me and self.me.name or self:Scope()))then return true,false,'group'end
  if not guildKinds[c.kind]then return true,true end
  local scope=self:CanonicalScope(c.scope);local view=self:GuildView()
  local listed=view~=nil and scope==view
@@ -380,6 +384,7 @@ function A:ReadOnlyText(reason)
  if reason=='archive'then return L('Chatarchiv · Nur lesen','Chat archive · Read only')end
  if reason=='permission'then return L('Nur lesen · Dein Rang darf hier nicht schreiben','Read only · Your rank may not write here')end
  if reason=='officer'then return L('Gilde nicht verfügbar.','Guild is unavailable.')end
+ if reason=='group'then return L('Nur lesen · Nicht deine aktuelle Gruppe','Read only · Not your current group')end
 end
 -- A selected guild conversation that the current view no longer shows moves to the same chat of the
 -- viewed guild, else to its guild chat, else the selection is cleared.
@@ -667,7 +672,8 @@ function A:OnEvent(event,...)
  else
   -- A line of the group kind that a queued roster change is about to establish is taken after reading it now.
   if kind~=self.groupKind and self.identityQueued then self:RefreshIdentity()end
-  if not self.groupKind or kind~=self.groupKind then return end;c=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})end
+  -- A line of another group kind than the current one is kept in that kind's own conversation, read only.
+  c=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})end
  local guid=self:Text(args[12]);local outgoing=inform or guid and guid==self.me.guid or sender==self.me.name
  -- A received officer message proves the right to read; writing still needs the rank flag.
  if kind=='OFFICER'and not outgoing and self.officerHeard~=self.guildScope then self.officerHeard=self.guildScope;self:RefreshAccess()end
