@@ -289,6 +289,7 @@ function U.ConversationMenu(anchor,c)
         {text=c.muted and Z.L('Stummschaltung aufheben','Unmute')or Z.L('Stummschalten','Mute'),run=function()Z.store:SetMuted(c.key,not c.muted)end},
         {text=Z.L('Gespräch schließen','Close conversation'),run=function()Z.store:SetClosed(c.key,true);if selected()==c then Z.store:Select(nil);U.Refresh()end end},
         {text=Z.L('Verlauf löschen …','Clear history …'),run=function()U.Confirm(Z.L('Diesen lokalen Verlauf löschen?','Clear this local history?'),function()Z.store:Clear(c.key)end)end},
+        {text=Z.L('Gespräch entfernen …','Remove conversation …'),run=function()U.Confirm(Z.L('Dieses Gespräch mit seinem Verlauf entfernen?','Remove this conversation and its history?'),function()Z.store:Remove(c.key);U.Refresh()end)end},
         {text=Z.L('In diesem Gespräch suchen …','Search this conversation …'),run=function()U.OpenSearch(c.key)end},
         {text=Z.L('Anzeigenamen ändern …','Change display name …'),run=function()
             U.Prompt(Z.L('Anzeigename · Leer lässt den Originalnamen','Display name · Empty keeps the original name'),c.alias or'',function(value)Z.store:SetAlias(c.key,value)end)

@@ -18,7 +18,7 @@ local defaults = {
     inputHistory = true, inputHistoryScope = 'conversation',
     rememberScroll = true, fadeEnabled = false, fadeAfter = 30, fadeAlpha = .25,
     searchHistoryEnabled = false,
-    retentionCount = 0, retentionDays = 0,
+    retentionCount = 5000, retentionDays = 0,
     toastDuration = 5, suppressInCombat = false,
     xfChatHint = true,
 }
@@ -37,6 +37,8 @@ local enumerations = {
     inputHistoryScope = { conversation = true, global = true },
 }
 local SENT_PER_CONVERSATION, SENT_GLOBAL, SEARCH_HISTORY, PEOPLE_LIMIT = 30, 100, 10, 20000
+-- A person nobody has seen for this long is forgotten when the saved data loads.
+local PERSON_LIFETIME = 180 * 86400
 
 local function isFiniteNumber(value)
     return type(value) == 'number' and value == value and value ~= math.huge and value ~= -math.huge
@@ -248,6 +250,20 @@ function Store.New(db, nowFn)
             self.conversations[key] = nil
         end
     end
+    -- Empty, closed conversations nobody marked or wrote in are dropped.
+    for key, conversation in pairs(self.conversations) do
+        if conversation.closed and next(conversation.messages) == nil and conversation.draft == '' and conversation.unread == 0
+            and not (conversation.pinned or conversation.muted or conversation.alias or conversation.notify or conversation.keep) then
+            self.conversations[key] = nil
+            self._messageIndexes[conversation.key] = nil
+            if ui.selected == conversation.key then ui.selected = nil end
+        end
+    end
+    -- Saved data from before the default limit: a limit nobody ever set becomes the default, once.
+    if not db.retentionDefaultApplied then
+        db.retentionDefaultApplied = true
+        if self.settings.retentionCount == 0 and self.settings.retentionDays == 0 then self.settings.retentionCount = defaults.retentionCount end
+    end
     -- Bookmarks are own copies of messages. Entries without a text or a place are dropped, damaged
     -- optional fields are reset, and no message is bookmarked twice.
     local bookmarks, listed = {}, {}
@@ -271,6 +287,7 @@ function Store.New(db, nowFn)
     self.people = ensureTable(db, 'people')
     self._peopleCount = 0
     for _ in pairs(self.people) do self._peopleCount = self._peopleCount + 1 end
+    self:ForgetPeople()
     for _, conversation in pairs(self.conversations) do self:CapOpposite(conversation) end
     if self.settings.retentionCount > 0 or self.settings.retentionDays > 0 then self:PruneAll() end
     return self
@@ -301,7 +318,17 @@ function Store:Ensure(spec)
             if spec[field] ~= nil then conversation[field] = spec[field] end
         end
     end
+    if self.worldMode and Store.EmptyRealmScope(conversation, 'x') then self:StampWorld(conversation) end
     return conversation
+end
+
+-- A conversation under an empty realm remembers the game mode (world) it was used in. A second world in the
+-- same conversation marks it as mixed; it is never merged then.
+function Store:StampWorld(conversation)
+    local mode = self.worldMode
+    if not mode then return end
+    if conversation.mode == nil then conversation.mode = mode
+    elseif conversation.mode ~= mode then conversation.modeMixed = true end
 end
 
 local function messageTime(message)
@@ -494,6 +521,34 @@ function Store:SetPerson(name, fields)
         person = {}; self.people[key] = person; self._peopleCount = self._peopleCount + 1
     end
     for field, value in pairs(fields) do person[field] = value end
+    person.seen = self.now()
+end
+local function retainedNames(self)
+    local names = {}
+    for _, conversation in pairs(self.conversations) do
+        if conversation.pinned or conversation.alias or conversation.keep or conversation.notify then
+            if type(conversation.name) == 'string' then names[lower(conversation.name)] = true end
+            if type(conversation.target) == 'string' then names[lower(conversation.target)] = true end
+        end
+    end
+    return names
+end
+-- People without a sighting for 180 days go; one without a time stamp gets "now". People of conversations with
+-- a pin, alias, keep or notify choice stay.
+function Store:ForgetPeople()
+    local now = self.now()
+    local usable = isFiniteNumber(now) and now > 1000000000
+    local retained
+    for key, person in pairs(self.people) do
+        if type(person) ~= 'table' then self.people[key] = nil
+        elseif not isFiniteNumber(person.seen) then person.seen = now
+        elseif usable and now - person.seen > PERSON_LIFETIME then
+            retained = retained or retainedNames(self)
+            if retained[key] then person.seen = now else self.people[key] = nil end
+        end
+    end
+    self._peopleCount = 0
+    for _ in pairs(self.people) do self._peopleCount = self._peopleCount + 1 end
 end
 
 local function pushBounded(list, text, limit)
@@ -571,6 +626,112 @@ function Store:Stats()
         for _, message in ipairs(conversation.messages) do bytes = bytes + #tostring(message.text or '') end
     end
     return conversations, messages, bytes
+end
+
+-- A conversation is named in these lists by its key; a changed key follows.
+local function followKey(self, old, new)
+    if self.ui.selected == old then self.ui.selected = new end
+    local list = self.db.bookmarks
+    if type(list) ~= 'table' then return end
+    local rebuilt, listed, changed = {}, {}, false
+    for _, entry in ipairs(list) do
+        if entry.key == old then entry.key = new; changed = true end
+        local seen = listed[entry.key] or {}; listed[entry.key] = seen
+        if not seen[entry.id] then seen[entry.id] = true; rebuilt[#rebuilt + 1] = entry else changed = true end
+    end
+    -- A new list makes the bookmark lookup start over.
+    if changed then self.db.bookmarks = rebuilt end
+end
+-- Removes a conversation with its messages and index.
+function Store:Remove(key)
+    local conversation = self:Get(key); if not conversation then return false end
+    self.conversations[conversation.key] = nil
+    self._messageIndexes[conversation.key] = nil
+    if self.ui.selected == conversation.key then self.ui.selected = nil end
+    notify(self, 'conversation', conversation.key)
+    return true
+end
+-- Takes `from` into `into` and removes `from`: messages by time without repeated ids, flags added up, own
+-- choices of `into` win, the draft of the more recent conversation stays.
+function Store:Merge(fromKey, intoKey)
+    local from, into = self:Get(fromKey), self:Get(intoKey)
+    if not from or not into or from == into then return false end
+    local seen, all = {}, {}
+    for _, message in ipairs(into.messages) do
+        if message.id ~= nil then seen[tostring(message.id)] = true end
+        all[#all + 1] = { message, #all + 1 }
+    end
+    for _, message in ipairs(from.messages) do
+        if type(message) == 'table' and not (message.id ~= nil and seen[tostring(message.id)]) then
+            if message.id ~= nil then seen[tostring(message.id)] = true end
+            all[#all + 1] = { message, #all + 1 }
+        end
+    end
+    table.sort(all, function(a, b)
+        local ta, tb = messageTime(a[1]), messageTime(b[1])
+        if ta ~= tb then return ta < tb end
+        return a[2] < b[2]
+    end)
+    local merged = {}
+    for i, entry in ipairs(all) do merged[i] = entry[1] end
+    into.messages = merged
+    into.pinned = into.pinned or from.pinned
+    into.muted = into.muted or from.muted
+    into.keep = (into.keep or from.keep) or nil
+    if from.notify == 'always' then into.notify = 'always' end
+    into.closed = into.closed and from.closed
+    into.unread = (tonumber(into.unread) or 0) + (tonumber(from.unread) or 0)
+    into.alias = into.alias or from.alias
+    into.classFile = into.classFile or from.classFile
+    if from.last > into.last then
+        if from.draft ~= '' then into.draft = from.draft end
+        into.last = from.last
+    elseif into.draft == '' then into.draft = from.draft end
+    if type(from.sent) == 'table' then
+        local sent, present = ensureTable(into, 'sent'), {}
+        for _, text in ipairs(sent) do present[text] = true end
+        for _, text in ipairs(from.sent) do
+            if not present[text] then sent[#sent + 1] = text end
+        end
+        while #sent > SENT_PER_CONVERSATION do table.remove(sent, 1) end
+    end
+    self.conversations[from.key] = nil
+    self._messageIndexes[from.key] = nil
+    indexConversation(self, into)
+    followKey(self, from.key, into.key)
+    notify(self, 'clear', into.key)
+    return true
+end
+-- Gives a conversation another scope, hence another key. Without a conversation under the new key it moves;
+-- with one, the two are merged. Returns the conversation that holds the messages afterwards.
+function Store:Relocate(key, scope)
+    local conversation = self:Get(key); if not conversation then return nil end
+    local newKey = Store.Key({ kind = conversation.kind, scope = scope, target = conversation.target, channelName = conversation.channelName })
+    if not newKey or newKey == conversation.key then conversation.scope = scope; return conversation end
+    local existing = self.conversations[newKey]
+    if existing then
+        self:Merge(conversation.key, newKey)
+        return existing
+    end
+    local old = conversation.key
+    self.conversations[old] = nil
+    local index = self._messageIndexes[old]; self._messageIndexes[old] = nil
+    conversation.key, conversation.scope = newKey, scope
+    self.conversations[newKey] = conversation
+    self._messageIndexes[newKey] = index or {}
+    followKey(self, old, newKey)
+    notify(self, 'conversation', newKey)
+    return conversation
+end
+-- The scope a conversation gets once the realm is known, when only the empty realm kept it apart; nil for every
+-- other conversation. The scope of a whisper and of the opposite faction is the realm itself, that of a channel
+-- is "realm:faction".
+function Store.EmptyRealmScope(conversation, realm)
+    local scope = conversation.scope
+    if type(scope) ~= 'string' or type(realm) ~= 'string' or realm == '' then return nil end
+    local kind = conversation.kind
+    if (kind == 'WHISPER' or kind == 'XFACTION') and scope == '' then return realm end
+    if kind == 'CHANNEL' and scope:sub(1, 1) == ':' then return realm .. scope end
 end
 
 function Store:Clear(key)

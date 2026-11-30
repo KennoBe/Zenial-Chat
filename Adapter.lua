@@ -24,10 +24,10 @@ A.events={'PLAYER_ENTERING_WORLD','PLAYER_GUILD_UPDATE','GROUP_ROSTER_UPDATE','C
  'CHAT_MSG_GUILD','CHAT_MSG_OFFICER','CHAT_MSG_PARTY','CHAT_MSG_PARTY_LEADER','CHAT_MSG_RAID','CHAT_MSG_RAID_LEADER',
  'CHAT_MSG_INSTANCE_CHAT','CHAT_MSG_INSTANCE_CHAT_LEADER','CHAT_MSG_RAID_WARNING','CHAT_MSG_CHANNEL','CHAT_MSG_SYSTEM',
  'CHAT_MSG_BN_WHISPER_PLAYER_OFFLINE','CHAT_MSG_RESTRICTED','CHAT_MSG_CHANNEL_NOTICE_USER',
- 'GUILD_RANKS_UPDATE','GUILD_ROSTER_UPDATE','FRIENDLIST_UPDATE','UNIT_CONNECTION','CAN_LOCAL_WHISPER_TARGET_RESPONSE'}
+ 'GUILD_RANKS_UPDATE','GUILD_ROSTER_UPDATE','FRIENDLIST_UPDATE','UNIT_CONNECTION','CAN_LOCAL_WHISPER_TARGET_RESPONSE','PLAYER_REGEN_ENABLED'}
 -- Status-only events: they update the online status and never redraw the whole window.
 A.quiet={BN_FRIEND_INFO_CHANGED=true,BN_FRIEND_ACCOUNT_ONLINE=true,BN_FRIEND_ACCOUNT_OFFLINE=true,GUILD_ROSTER_UPDATE=true,
- FRIENDLIST_UPDATE=true,UNIT_CONNECTION=true,CAN_LOCAL_WHISPER_TARGET_RESPONSE=true}
+ FRIENDLIST_UPDATE=true,UNIT_CONNECTION=true,CAN_LOCAL_WHISPER_TARGET_RESPONSE=true,PLAYER_REGEN_ENABLED=true}
 function A:Safe(...)
  for i=1,select('#',...)do local v=select(i,...)
   if type(self.api.issecretvalue)=='function'then local ok,secret=pcall(self.api.issecretvalue,v);if not ok or secret then return false end end
@@ -48,7 +48,7 @@ local function changed(reason,key)if Z.Changed then Z.Changed(reason,key)end end
 function A.New(store,api)
  local self=setmetatable({store=store,api=api or _G,me={},attempts={},recoveries={},serial=0,session=tostring(now())..':'..tostring(clock()),access={}},A)
  if Z.Presence then self.presence=Z.Presence.New(self)end
- self:MigrateGuilds();self:RefreshIdentity();return self
+ self:ExpireBackup();self:MigrateGuilds();self:RefreshIdentity();return self
 end
 function A:Clock()return clock()end
 function A:FullName(name,realm)
@@ -63,37 +63,99 @@ local function unusedGuildConversation(c)
  return c and next(c.messages)==nil and c.draft==''and c.unread==0 and c.last==0
   and not(c.pinned or c.muted or c.alias or c.notify or c.keep)and(not c.sent or next(c.sent)==nil)
 end
+local function learnWorld(db,mode,realm)
+ if not mode or type(realm)~='string'or realm==''then return end
+ if type(db.worlds)~='table'then db.worlds={}end
+ local key=tostring(mode);if type(db.worlds[key])~='table'then db.worlds[key]={}end
+ db.worlds[key][realm]=true
+end
 -- Since Forever 1.60.1 Live-Update 2 the game reports an empty realm. The last real realm of this character
 -- (by GUID) is kept in the saved variables; without it the realm ZenialCommunity resolved for the same
--- character (same GUID) is used and kept, then a realm that stored opposite-faction or channel
--- conversations of this faction all share. Nothing known: empty, never invented.
+-- character (same GUID) is used and kept, then the one realm learned for the game mode (world) of this character.
+-- Every known realm is learned per game mode, and the game mode per character. Nothing known: empty, never invented.
 function A:KnownRealm(realm,guid,faction)
  local db=self.store and self.store.db;if type(db)~='table'then return realm or''end
+ local mode=self.mode
+ if mode and guid and guid~=''then if type(db.modes)~='table'then db.modes={}end;db.modes[guid]=mode end
  if realm and realm~=''then
   if guid and guid~=''then if type(db.realms)~='table'then db.realms={}end;db.realms[guid]=realm end
+  learnWorld(db,mode,realm)
   return realm
  end
  local kept=guid and type(db.realms)=='table'and db.realms[guid]
- if type(kept)=='string'and kept~=''then return kept end
+ if type(kept)=='string'and kept~=''then learnWorld(db,mode,kept);return kept end
  local ok,shared=pcall(function()
   local me=type(_G)=='table'and type(_G.ZenialCommunity)=='table'and _G.ZenialCommunity.me
   if type(me)=='table'and guid and guid~=''and me.guid==guid and type(me.realm)=='string'and me.realm~=''then return me.realm end
  end)
  if ok and self:Text(shared)then
   if guid and guid~=''then if type(db.realms)~='table'then db.realms={}end;db.realms[guid]=shared end
+  learnWorld(db,mode,shared)
   return shared
  end
- if not faction or faction==''then return''end
- local found,count={},0
- local suffix=':'..faction
- for _,c in pairs(self.store.conversations or{})do
-  local scope=type(c)=='table'and type(c.scope)=='string'and c.scope or nil
-  local candidate
-  if scope and c.kind=='XFACTION'and c.target==faction then candidate=scope
-  elseif scope and c.kind=='CHANNEL'and#scope>#suffix and scope:sub(-#suffix)==suffix then candidate=scope:sub(1,#scope-#suffix)end
-  if candidate and candidate~=''and candidate~='?'and not found[candidate]then found[candidate]=true;count=count+1;if count>1 then return''end end
+ local world=mode and self:WorldRealm(mode)
+ if world then return world end
+ return''
+end
+-- The game mode (world) of this character; nil without the API. It is never derived from anything else.
+function A:Mode()
+ local rules=self.api.C_GameRules
+ local id=type(rules)=='table'and self:Call(rules.GetCurrentGameModeRecordID)
+ if self:Safe(id)and type(id)=='number'and id>=1 and id<=1000000 and id%1==0 then return id end
+end
+-- db.worlds[mode] holds every realm name that was reported for a game mode. Exactly one: that is the realm of
+-- the world. Several: a conflict, nothing is resolved or merged.
+function A:WorldRealm(mode)
+ local worlds=self.store.db.worlds;local set=type(worlds)=='table'and worlds[tostring(mode)]
+ if type(set)~='table'then return nil end
+ local realm,count
+ for name,known in pairs(set)do if known==true and type(name)=='string'and name~=''then realm=name;count=(count or 0)+1 end end
+ if count==1 then return realm end
+ return nil,count and count>1 or nil
+end
+function A:WorldConflicts()
+ local out,worlds={},self.store.db.worlds
+ if type(worlds)~='table'then return out end
+ for mode in pairs(worlds)do local _,conflict=self:WorldRealm(mode);if conflict then out[#out+1]=mode end end
+ table.sort(out);return out
+end
+local BACKUP_DAYS=30
+local function copyTree(v)
+ if type(v)~='table'then return v end
+ local out={};for k,x in pairs(v)do out[k]=copyTree(x)end;return out
+end
+-- Conversations that only the empty realm kept apart move to the realm once their world is known. The first
+-- merge keeps copies of everything it touches for 30 days. Nothing happens in combat; it waits for the next refresh.
+function A:MergeWorlds()
+ local store=self.store;local jobs={}
+ for key,c in pairs(store.conversations)do
+  if type(c.mode)=='number'and not c.modeMixed then
+   local realm=self:WorldRealm(c.mode);local scope=realm and Z.Store.EmptyRealmScope(c,realm)
+   if scope then jobs[#jobs+1]={key=key,scope=scope}end
+  end
  end
- return next(found)or''
+ if#jobs==0 then self.mergePending=nil;return end
+ if self:Call(self.api.InCombatLockdown)==true then self.mergePending=true;return end
+ self.mergePending=nil
+ table.sort(jobs,function(a,b)return a.key<b.key end)
+ local backup=store.db.mergeBackup
+ if type(backup)~='table'or type(backup.conversations)~='table'then backup={conversations={}};store.db.mergeBackup=backup end
+ backup.at=now();backup.expires=now()+BACKUP_DAYS*86400
+ for _,job in ipairs(jobs)do
+  local c=store:Get(job.key)
+  if c then
+   local target=Z.Store.Key({kind=c.kind,scope=job.scope,target=c.target,channelName=c.channelName})
+   for _,k in ipairs({job.key,target})do
+    if store.conversations[k]and backup.conversations[k]==nil then backup.conversations[k]=copyTree(store.conversations[k])end
+   end
+   store:Relocate(job.key,job.scope)
+  end
+ end
+ changed('identity')
+end
+function A:ExpireBackup()
+ local backup=self.store.db.mergeBackup
+ if type(backup)=='table'and not(type(backup.expires)=='number'and backup.expires>now())then self.store.db.mergeBackup=nil end
 end
 function A:RefreshIdentity()
  local p=self.api
@@ -109,8 +171,19 @@ function A:RefreshIdentity()
  realm=self:Text(realm);if not realm or realm==''then realm=self:Text(self:Call(p.GetRealmName))end
  local _,class=self:Call(p.UnitClass,'player')
  local faction,guid=self:Text(self:Call(p.UnitFactionGroup,'player')),self:Text(self:Call(p.UnitGUID,'player'))
+ self.mode=self:Mode()
  realm=self:KnownRealm(realm,guid,faction)
  self.me={name=self:FullName(name,realm),realm=realm,faction=faction,guid=guid,classFile=self:Text(class)}
+ -- Under an empty realm the conversations of this character remember its game mode; once a realm stands for
+ -- a mode, what the empty realm kept apart is merged.
+ self.store.worldMode=realm==''and self.mode or nil
+ if self.store.worldMode then
+  for _,c in pairs(self.store.conversations)do
+   local scope=Z.Store.EmptyRealmScope(c,'x')
+   if scope and(c.kind=='WHISPER'or faction and(c.kind=='XFACTION'and c.target==faction or c.kind=='CHANNEL'and c.scope==':'..faction))then self.store:StampWorld(c)end
+  end
+ end
+ self:MergeWorlds()
  self:RefreshGuild(realm)
  local instance=p.LE_PARTY_CATEGORY_INSTANCE or 2
  local inInstance=self:Call(p.IsInGroup,instance)==true
@@ -531,6 +604,8 @@ function A:Send(c,text,opts)
 end
 function A:OnEvent(event,...)
  if self.presence then self.presence:OnEvent(event,...)end
+ -- A merge that waited for the end of combat runs now.
+ if event=='PLAYER_REGEN_ENABLED'then if self.mergePending then self:QueueIdentity()end;return end
  if event=='PLAYER_ENTERING_WORLD'or event=='PLAYER_GUILD_UPDATE'or event=='GROUP_ROSTER_UPDATE'or event=='CHANNEL_UI_UPDATE'or event=='CHANNEL_COUNT_UPDATE'then self:QueueIdentity();return end
  -- Rank and roster updates change rights only; while the guild name is still loading they complete the identity.
  if event=='GUILD_ROSTER_UPDATE'or event=='GUILD_RANKS_UPDATE'then if self.guildPending then self:QueueIdentity()else self:RefreshAccess()end;return end

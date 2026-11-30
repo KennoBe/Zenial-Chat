@@ -355,6 +355,8 @@ function builders.history(page,view)
         local conversations,messages,bytes=Z.store:Stats()
         return string.format(Z.L('%d Gespräche · %d Nachrichten · %s Text. Die Datei auf der Festplatte ist wegen der Zusatzdaten größer.','%d conversations · %d messages · %s of text. The file on disk is larger because of the extra data.'),conversations,messages,sizeLabel(bytes))
     end})
+    form:Note({anchor='worldConflict',tone='warning',visible=function()return Z.adapter~=nil and#Z.adapter:WorldConflicts()>0 end,
+        text=Z.L('Für eine Spielwelt sind mehrere Realms bekannt. Gespräche mit leerem Realm werden dafür nicht zusammengeführt.','Several realms are known for one game world. Conversations with an empty realm are not merged for it.')})
     form:Note({anchor='archiveKept',text=function()
         if s.retentionCount>0 or s.retentionDays>0 then
             return Z.L('Ältere Nachrichten werden nach den Grenzen unten gelöscht. Das Archiv wird auf diesem Computer über deine Charaktere geteilt.','Older messages are deleted according to the limits below. The archive is shared across your characters on this computer.')
