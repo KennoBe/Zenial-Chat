@@ -403,6 +403,12 @@ local function spec()
         list[i]={key=page.key,title=page.title,icon=Z.ChatTheme.pageIcons[page.key],build=builders[page.key]}
     end
     return{label='Chat',version=Z.VERSION,tr=tr,pages=list,embeddedNav='side',embeddedMinWidth=520,
+        -- The Blizzard page lists the chat tabs of its moment: a page that was left is dropped when the next page
+        -- is left, so the next visit builds it again.
+        onLeave=function(key)
+            if key=='blizzard'then U.blizzardStale=true
+            elseif U.blizzardStale and U.settingsView then U.blizzardStale=nil;U.settingsView:Rebuild('blizzard')end
+        end,
         onPage=function(key)
             U.settingsPage=key
             if U.settingsView then

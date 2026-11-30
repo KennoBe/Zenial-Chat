@@ -602,6 +602,8 @@ function U.Layout()
     T.Place(U.listPanel,7,43,sw-2,h-50,U.frame)
     T.Place(U.searchBackground,6,8,sw-14,32,U.listPanel)
     U.search:SetWidth(sw-22);U.search:SetHeight(28)
+    -- A query typed in the icon-mode dialog must be visible once the field returns.
+    if not U.metrics.iconOnly and U.search:GetText()~=U.query then U.search:SetText(U.query or'')end
     U.searchHint:SetShown(not U.search:HasFocus()and U.search:GetText()==''and not U.metrics.iconOnly)
     U.searchIcon:SetShown(U.metrics.iconOnly);U.search:SetShown(not U.metrics.iconOnly)
     T.Place(U.searchIcon,8,8,sw-20,32,U.listPanel)
@@ -710,6 +712,8 @@ function U.Build()
     U.grip:SetScript('OnMouseDown',function()if not Z.store.settings.locked then f:StartSizing('BOTTOMRIGHT')end end)
     U.grip:SetScript('OnMouseUp',function()f:StopMovingOrSizing();U.Layout();U.SaveGeometry()end)
     f:SetScript('OnSizeChanged',function()if not U.layoutRunning then U.resizePending=true end end)
+    -- A window that was hidden for a while opens fully visible; the idle timer starts at opening.
+    f:SetScript('OnShow',function(self)U.lastActivity=Z.Clock();U.fadeValue=1;self:SetAlpha(1)end)
     f:SetScript('OnHide',function()if U.CloseQuick then U.CloseQuick()end;U.input:ClearFocus();U.search:ClearFocus();U.SaveGeometry();if U.menu then U.menu:Hide()end end)
     f:SetScript('OnUpdate',function(_,elapsed)
         U.tick=(U.tick or 0)+elapsed
@@ -741,7 +745,7 @@ local function openMinimapMenu(owner)
         root:CreateButton(Z.L('Einstellungen','Settings'),function()U.OpenSettings('appearance')end)
         root:CreateButton(Z.L('Icon ausblenden','Hide icon'),function()
             Z.store.settings.minimapHidden=true;U.ApplyMinimapVisibility()
-            if U.settingsPanel and U.settingsPanel:IsShown()then U.RebuildOptions()end
+            if U.settingsPanel and U.settingsPanel:IsShown()then U.RefreshSettings()end
         end)
     end))
 end
