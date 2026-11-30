@@ -142,7 +142,16 @@ function A:RefreshIdentity()
  end
  if self.store.settings.publicChannels then for _,ch in ipairs(self:JoinedChannels())do if ch.selected then self:ChannelConversation(ch.name)end end end
  self:SanitizeSelection()
+ self:ReplayGuildQueue()
  changed('identity')
+end
+-- Guild lines that arrived while the guild name was still loading.
+A.GUILD_QUEUE_LIMIT=50
+function A:ReplayGuildQueue()
+ local queue=self.guildQueue;if not queue or self.guildPending then return end
+ self.guildQueue=nil
+ if not self.guildScope then return end
+ for _,item in ipairs(queue)do self:OnEvent(item.event,unpack(item.args,1,item.n))end
 end
 -- Guilds ---------------------------------------------------------------------------------------
 -- db.guilds[scope] holds what is known about a guild: name, realm, club id. The scope (club id, else
@@ -384,14 +393,40 @@ function A:Account(id)
  local tag=self:Text(t.battleTag);if not tag or tag==''then return nil end
  return tag,self:Text(t.accountName)or tag,t
 end
-function A:ResolveAccount(tag)
- local p=self.api;local n=self:Call(p.BNGetNumFriends);if not self:Safe(n)or type(n)~='number'then return nil end
- for i=1,n do local info=self:Table(self:Call(p.C_BattleNet and p.C_BattleNet.GetFriendAccountInfo,i))
-  if info and self:Text(info.battleTag)and info.battleTag:lower()==tag:lower()and self:Safe(info.bnetAccountID)then return info.bnetAccountID end
+-- The list position of a friend is remembered per tag and checked with one call (the id is always read from that
+-- entry); the friend list is only walked when the position no longer matches. A tag that was not found stays
+-- unfound for a few seconds unless the caller asks fresh (sending).
+local ACCOUNT_MISS_SECONDS=5
+function A:ResolveAccount(tag,fresh)
+ local want=tag:lower();local p=self.api
+ self.accountSlots=self.accountSlots or{};self.accountMiss=self.accountMiss or{}
+ local function entry(i)
+  local info=self:Table(self:Call(p.C_BattleNet and p.C_BattleNet.GetFriendAccountInfo,i))
+  if info and self:Text(info.battleTag)and self:Safe(info.bnetAccountID)then return info.battleTag:lower(),info.bnetAccountID end
  end
+ local slot=self.accountSlots[want]
+ if slot then
+  local key,id=entry(slot)
+  if key==want then return id end
+  self.accountSlots[want]=nil
+ end
+ if not fresh and self.accountMiss[want]and clock()-self.accountMiss[want]<ACCOUNT_MISS_SECONDS then return nil end
+ local n=self:Call(p.BNGetNumFriends);if not self:Safe(n)or type(n)~='number'then return nil end
+ local found
+ for i=1,n do
+  local key,id=entry(i)
+  if key then
+   if self.accountSlots[key]==nil then self.accountSlots[key]=i end
+   if key==want and found==nil then found=id;self.accountSlots[want]=i end
+  end
+ end
+ if found==nil then self.accountMiss[want]=clock()else self.accountMiss[want]=nil end
+ return found
 end
 function A:NewAttempt(c,text)
  self.serial=self.serial+1
+ -- A failed send is only asked about right after it failed; later it is just a list entry.
+ for i=#self.attempts,1,-1 do local old=self.attempts[i];if old.state=='failed'and clock()-old.at>300 then table.remove(self.attempts,i)end end
  local a={id='attempt:'..self.session..':'..self.serial,key=c.key,text=text,kind=c.kind,target=c.target,at=clock(),state='pending'}
  self.attempts[#self.attempts+1]=a;return a
 end
@@ -471,7 +506,7 @@ function A:Send(c,text,opts)
  local max=c.kind=='BN_WHISPER'and 500 or 255
  if #text>max then return false,L('Nachricht überschreitet das native Limit ('..max..' Bytes).','Message exceeds the native limit ('..max..' bytes).')end
  local p=self.api;local fn,target
- if c.kind=='BN_WHISPER'then target=c.target and self:ResolveAccount(c.target);fn=p.C_BattleNet and p.C_BattleNet.SendWhisper or p.BNSendWhisper
+ if c.kind=='BN_WHISPER'then target=c.target and self:ResolveAccount(c.target,true);fn=p.C_BattleNet and p.C_BattleNet.SendWhisper or p.BNSendWhisper
  elseif c.kind=='WHISPER'then target=c.target;fn=p.C_ChatInfo and p.C_ChatInfo.SendChatMessage or p.SendChatMessage
  elseif c.kind=='CHANNEL'then
   if not self.store.settings.publicChannels or not self.store.settings.enabledChannels[(c.channelName or''):lower()]or c.scope~=self:Scope()then return false,L('Kanal ist deaktiviert.','Channel is disabled.')end
@@ -531,7 +566,11 @@ function A:OnEvent(event,...)
  kind=kind:gsub('_INFORM$',''):gsub('_LEADER$','')
  -- A raid warning belongs to the group it was sent in; it has no conversation of its own.
  local raidWarning=kind=='RAID_WARNING'
- if raidWarning then kind=self.groupKind;if not kind then return end end
+ if raidWarning then
+  -- Right after a roster change the group is not read yet: bring it up to date once instead of dropping the line.
+  if self.identityQueued and self.groupKind~='RAID'and self.groupKind~='INSTANCE_CHAT'then self:RefreshIdentity()end
+  kind=self.groupKind;if not kind then return end
+ end
  if not(labels[kind]or kind=='WHISPER'or kind=='BN_WHISPER'or kind=='CHANNEL')then return end
  local text,sender=self:Text(args[1]),self:Text(args[2]);if not text or not sender then return end
  local c
@@ -541,9 +580,19 @@ function A:OnEvent(event,...)
   local base=self:Text(args[9]);if not base or not self.store.settings.publicChannels or not self.store.settings.enabledChannels[base:lower()]then return end
   c=self:ChannelConversation(base)
  elseif kind=='GUILD'or kind=='OFFICER'then
-  if not self.guildScope then return end
+  if not self.guildScope then
+   -- While the guild is still loading the line waits for its conversation instead of being dropped.
+   if self.guildPending then
+    local queue=self.guildQueue or{};self.guildQueue=queue
+    if #queue<A.GUILD_QUEUE_LIMIT then queue[#queue+1]={event=event,args=args,n=select('#',...)}end
+   end
+   return
+  end
   local g=self:Guild(self.guildScope);c=self.store:Ensure({kind=kind,name=label(kind,g and g.name),scope=self.guildScope})
- else if not self.groupKind or kind~=self.groupKind then return end;c=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})end
+ else
+  -- A line of the group kind that a queued roster change is about to establish is taken after reading it now.
+  if kind~=self.groupKind and self.identityQueued then self:RefreshIdentity()end
+  if not self.groupKind or kind~=self.groupKind then return end;c=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})end
  local guid=self:Text(args[12]);local outgoing=inform or guid and guid==self.me.guid or sender==self.me.name
  -- A received officer message proves the right to read; writing still needs the rank flag.
  if kind=='OFFICER'and not outgoing and self.officerHeard~=self.guildScope then self.officerHeard=self.guildScope;self:RefreshAccess()end
