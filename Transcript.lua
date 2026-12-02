@@ -252,8 +252,25 @@ function R.WordMenu(id,position)
     end
     u.ShowMenu(u.frame,items,true)
 end
+-- A line the game filtered arrives as a warning with a show link. The click frees it in the game (its own chat
+-- windows too) and the original text replaces the warning in the stored message.
+function R.Uncensor(msg,lineID,link,text,button)
+    Z.Call(SetItemRef,link,text,button or'LeftButton',DEFAULT_CHAT_FRAME)
+    local api=C_ChatInfo
+    if not api or not lineID then return end
+    Z.Call(api.UncensorChatLine,lineID)
+    local original=Z.Call(api.GetChatLineText,lineID)
+    local conv=Z.store:Get(Z.store.db.ui.selected)
+    if type(original)~='string'or original==''or not conv or not msg then
+        if Z.UI then Z.UI.Notice(Z.L('Die Nachricht ist nicht mehr verfügbar.','The message is no longer available.'))end
+        return
+    end
+    Z.store:Update(conv.key,msg.id,{text=original})
+end
 local function handleLink(self,link,text,button)
     if not Z.Safe(link,text,button)or type(link)~='string'then return end
+    local censored=link:match('^censoredmessage:(%d+)')
+    if censored then R.Uncensor(self.message,tonumber(censored),link,text,button);return end
     local url=link:match('^zchaturl:(.+)$')
     if url then Z.UI.ShowCopy(url,Z.L('Adresse kopieren · Strg+C','Copy address · Ctrl+C'));return end
     local xfId,xfWord=link:match('^zchatxf:(.+):(%d+)$')
@@ -489,5 +506,7 @@ function R.Build(u)
     u.scrollbar=Z.ChatTheme.ScrollBar(u.chatPanel,function(value)if not u.scrollBarUpdating then u.ScrollTo(value)end end)
     u.empty=Z.ChatTheme.Text(u.viewport,Z.L('Hier beginnt euer Gespräch.','Your conversation starts here.'),14,false,'muted');u.empty:SetJustifyH('CENTER')
     u.newest=Z.ChatTheme.Button(u.chatPanel,Z.L('Zu den neuesten Nachrichten','Go to newest messages'),function()R.GoNewest(u)end)
+    -- Above the message rows of the viewport: they sit deeper in the frame tree and would take its clicks.
+    u.newest:SetFrameLevel(u.chatPanel:GetFrameLevel()+20)
     u.newest:Hide()
 end

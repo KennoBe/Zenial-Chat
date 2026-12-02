@@ -13,9 +13,22 @@ local function presenceOf(c)
     if not p or not c or(c.kind~='WHISPER'and c.kind~='BN_WHISPER')then return nil,false end
     return p:State(c),true
 end
--- Status dot: green online, grey offline, a faint ring colour for unknown.
+-- Status dot: green online, grey offline, a faint ring colour for unknown. Only the round glyph of the atlas
+-- cell is drawn, so the size is the circle's own; a dark ring sets it off from the icon behind it.
+local DOT_INSET=20/64
+local function roundGlyph(texture,colorKey,alpha)
+    Z.Theme.SetIcon(texture,'dot',colorKey,alpha)
+    local cell=Z.Theme.iconCells.dot;local column,row=cell%8,math.floor(cell/8)
+    texture:SetTexCoord((column+DOT_INSET)/8,(column+1-DOT_INSET)/8,(row+DOT_INSET)/4,(row+1-DOT_INSET)/4)
+end
+local function newDot(parent,size)
+    local f=CreateFrame('Frame',nil,parent);f:SetSize(size+4,size+4)
+    f.ring=f:CreateTexture(nil,'OVERLAY',nil,1);f.ring:SetAllPoints();roundGlyph(f.ring,'side',1)
+    f.fill=f:CreateTexture(nil,'OVERLAY',nil,2);f.fill:SetPoint('CENTER');f.fill:SetSize(size,size)
+    return f
+end
 local function paintDot(dot,state)
-    Z.Theme.SetIcon(dot,'dot',state=='online'and'online'or state=='offline'and'muted'or'line',state and 1 or .7)
+    roundGlyph(dot.fill,state=='online'and'online'or state=='offline'and'muted'or'line',state and 1 or .7)
 end
 function U.Notice(message)
     U.Build();U.notice:SetText(message or'');U.notice:SetShown(message~=nil and message~='')
@@ -356,7 +369,7 @@ local function conversationRow(index)
     row.time=T.Text(row,'',10,false,'muted');row.time:SetJustifyH('RIGHT')
     row.badge=T.Frame(row,'red','red');row.count=T.Text(row.badge,'',11,true,'shell');row.count:SetPoint('CENTER');row.count:SetJustifyH('CENTER')
     -- On the icon frame and above its picture: the status of a direct-message partner.
-    row.dot=row.icon:CreateTexture(nil,'OVERLAY');row.dot:SetSize(9,9);paintDot(row.dot,'online');row.dot:Hide()
+    row.dot=newDot(row.icon,12);paintDot(row.dot,'online');row.dot:Hide()
     row:RegisterForClicks('LeftButtonUp','RightButtonUp')
     row:SetScript('OnClick',function(self,button)
         if button=='RightButton'then
@@ -484,7 +497,7 @@ function U.RefreshList()
                 T.Place(row.badge,bx,by,23,19,row);row.badge:SetShown(unread>0 and why~='archive')
                 local state,person=presenceOf(c)
                 row.dot:SetShown(person and state~=nil)
-                if person and state then paintDot(row.dot,state);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',2,-2)end
+                if person and state then paintDot(row.dot,state);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',4,-4)end
                 row.presenceKey=person and Z.adapter.presence:Key(c)or nil;row.dotState=person and state or nil
             end
         end
@@ -522,7 +535,7 @@ function U.RefreshPresence(keys)
             local s=Z.adapter.presence:Lookup(row.presenceKey)
             if s~=row.dotState then
                 row.dotState=s;row.dot:SetShown(s~=nil)
-                if s then paintDot(row.dot,s);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',2,-2)end
+                if s then paintDot(row.dot,s);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',4,-4)end
             end
         end
     end
@@ -613,7 +626,7 @@ function U.Layout()
     T.Place(U.chatPanel,sw+7,43,content,h-50,U.frame)
     T.Place(U.channelIcon,14,10,40,40,U.chatPanel);T.Place(U.channelName,66,9,content-114,26,U.chatPanel)
     T.Place(U.channelDetail,66,36,content-114,18,U.chatPanel);T.Place(U.more,content-40,15,30,28,U.chatPanel)
-    T.Place(U.presenceDot,66,40,9,9,U.chatPanel)
+    T.Place(U.presenceDot,65,38,14,14,U.chatPanel)
     T.Place(U.viewport,10,67,content-29,h-205,U.chatPanel);U.canvas:SetSize(content-29,h-205)
     T.Place(U.empty,24,math.max(12,(h-205)/2-20),content-77,60,U.canvas)
     T.Place(U.scrollbar,content-15,68,8,h-207,U.chatPanel)
@@ -679,7 +692,7 @@ function U.Build()
     U.listEmpty=T.Text(U.listCanvas,Z.L('Noch keine Gespräche.\n\nStarte über ••• eine Nachricht.','No conversations yet.\n\nStart a message with •••.'),12,false,'muted');U.listEmpty:SetWordWrap(true)
     U.chatPanel=T.Frame(f,'shell','line')
     U.channelIcon=T.Icon(U.chatPanel,{kind='COMMUNITY'});U.channelName=T.Text(U.chatPanel,'',20,true);U.channelDetail=T.Text(U.chatPanel,'',12,false,'muted')
-    U.presenceDot=Z.Kit.Dot(U.chatPanel,'online',9);U.presenceDot:Hide()
+    U.presenceDot=newDot(U.chatPanel,10);U.presenceDot:Hide()
     U.more=T.Button(U.chatPanel,'',function(self)
         local c=selected();if c then U.ConversationMenu(self,c)
         else U.StartConversation()end
