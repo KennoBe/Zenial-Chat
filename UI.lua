@@ -716,7 +716,9 @@ function U.Build()
     U.reply=T.Button(U.composer,Z.L('Mit Phrase antworten','Reply with a phrase'),function()if Z.Opposite then Z.Opposite.OpenPhrases()end end,'primary');U.reply:Hide()
     U.readOnlyNote=T.Text(U.composer,'',12,false,'muted');U.readOnlyNote:SetJustifyH('CENTER');U.readOnlyNote:Hide()
     U.notice=T.Text(U.chatPanel,'',11,false,'goldBright');U.notice:SetWordWrap(true);U.notice:Hide()
-    U.recovery=T.Button(U.chatPanel,Z.L('Fehlgeschlagenen Text wiederherstellen','Restore failed message'),function()U.RestoreRecovery(U.recoveryAttempt)end);U.recovery:Hide()
+    U.recovery=T.Button(U.chatPanel,Z.L('Fehlgeschlagenen Text wiederherstellen','Restore failed message'),function()U.RestoreRecovery(U.recoveryAttempt)end)
+    -- Above the message rows of the viewport, like the newest-messages button at the same height.
+    U.recovery:SetFrameLevel(U.chatPanel:GetFrameLevel()+20);U.recovery:Hide()
     -- The settings replace the list and the conversation: a title strip with the way back, the view below it (Options.lua).
     U.settingsPanel=T.Frame(f,'shell','line');U.settingsPanel:Hide()
     U.optionsTitle=T.Text(U.settingsPanel,Z.L('Einstellungen','Settings'),20,true)
