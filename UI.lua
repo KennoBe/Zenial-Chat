@@ -199,11 +199,31 @@ function U.MenuSpec(tag,context)
     if name and server and server~=''and not name:find('-',1,true)then name=name..'-'..server end
     return whisperSpec(name)
 end
-function U.OpenFromMenu(spec)
-    local c=spec and Z.store:Ensure(spec);if not c or U.Select(c.key)==false then return end
+local function focusIfFree(c)
     if not writable(c)or type(GetCurrentKeyBoardFocus)~='function'then return end
     local ok,focus=pcall(GetCurrentKeyBoardFocus)
     if ok and(focus==nil or focus==U.input)then U.input:SetFocus()end
+end
+function U.OpenFromMenu(spec)
+    local c=spec and Z.store:Ensure(spec);if not c or U.Select(c.key)==false then return end
+    focusIfFree(c)
+end
+-- For other ZENIAL addons (the whisper buttons of ZENIAL Community): opens the whisper conversation with a
+-- character; text (optional) replaces the input text like in Community's own whisper box. Nothing is sent. The
+-- keyboard follows the menu entry's rule. Returns true when the conversation is shown.
+function U.OpenFromAddon(target,text)
+    if not Z.ready and Z.Initialize then Z.Initialize()end
+    if not(Z.ready and Z.store and Z.adapter)then return false end
+    local spec=whisperSpec(target);if not spec then return false end
+    local c=Z.store:Ensure(spec);if not c or U.Select(c.key)==false or not U.frame:IsShown()then return false end
+    text=Z.adapter:Text(text)
+    if text and text~=''and writable(c)then U.input:SetText(text)end
+    focusIfFree(c)
+    return true
+end
+function Z.OpenWhisper(target,text)
+    local ok,shown=pcall(U.OpenFromAddon,target,text)
+    return ok and shown==true
 end
 function U.AttachMenu()
     if U.menuAttached or type(Menu)~='table'or type(Menu.ModifyMenu)~='function'then return end
