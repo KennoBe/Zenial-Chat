@@ -157,21 +157,65 @@ local function showFromGame(spec)
     local c=Z.store:Ensure(spec);if c then U.Select(c.key)end
 end
 local function gameWhispersOn()return Z.ready and Z.store and Z.adapter and Z.store.settings.openGameWhispers==true end
-local function onTell(name)
-    if not gameWhispersOn()then return end
+-- The whisper conversation for a character name as the game passes it; nil for the own character, a token or markup.
+local function whisperSpec(name)
     local a=Z.adapter;name=a:Text(name);name=name and name:match('^%s*(.-)%s*$')
     -- A token or markup is not a character name.
-    if not name or name==''or name:find('|',1,true)then return end
-    local own=a:NameKey(a.me.name);if own and a:NameKey(name)==own then return end
-    if repeated('tell',name)then return end
-    showFromGame({kind='WHISPER',target=a:FullName(name,a.me.realm)or name,name=name,scope=a.me.realm})
+    if not name or name==''or name:find('|',1,true)then return nil end
+    local own=a:NameKey(a.me.name);if own and a:NameKey(name)==own then return nil end
+    return{kind='WHISPER',target=a:FullName(name,a.me.realm)or name,name=name,scope=a.me.realm}
+end
+-- Only a friend found without doubt; the conversation is keyed by BattleTag like an incoming whisper.
+local function bnetSpec(name)
+    local tag,account=Z.adapter:AccountByName(name);if not tag then return nil end
+    return{kind='BN_WHISPER',target=tag,name=account}
+end
+local function onTell(name)
+    if not gameWhispersOn()then return end
+    local spec=whisperSpec(name)
+    if not spec or repeated('tell',spec.name)then return end
+    showFromGame(spec)
 end
 local function onBNetTell(name)
     if not gameWhispersOn()then return end
     local a=Z.adapter;name=a:Text(name);if not name or name==''or repeated('bnet',name)then return end
-    -- Only a friend found without doubt; the conversation is keyed by BattleTag like an incoming whisper.
-    local tag,account=a:AccountByName(name);if not tag then return end
-    showFromGame({kind='BN_WHISPER',target=tag,name=account})
+    local spec=bnetSpec(name);if spec then showFromGame(spec)end
+end
+-- "Whisper in Zenial Chat" in the right-click menu of a chat name: the conversation opens and its input takes the
+-- keyboard, the game's chat line is not opened. The keyboard is only taken while no other field has it (the game's
+-- chat line losing it from addon code would taint the chat type, see ZenialCommunity WHISPER-BOX.md).
+local MENUS={MENU_UNIT_FRIEND='WHISPER',MENU_UNIT_BN_FRIEND='BN_WHISPER'}
+function U.MenuSpec(tag,context)
+    if not(Z.ready and Z.store and Z.adapter)or type(context)~='table'then return nil end
+    local a=Z.adapter
+    if MENUS[tag]=='BN_WHISPER'then
+        local tag2,account=a:Account(context.bnetIDAccount)
+        if tag2 then return{kind='BN_WHISPER',target=tag2,name=account}end
+        local name=a:Text(context.name);if not name or name==''then return nil end
+        return bnetSpec(name)
+    end
+    if MENUS[tag]~='WHISPER'then return nil end
+    local name,server=a:Text(context.name),a:Text(context.server)
+    if name and server and server~=''and not name:find('-',1,true)then name=name..'-'..server end
+    return whisperSpec(name)
+end
+function U.OpenFromMenu(spec)
+    local c=spec and Z.store:Ensure(spec);if not c or U.Select(c.key)==false then return end
+    if not writable(c)or type(GetCurrentKeyBoardFocus)~='function'then return end
+    local ok,focus=pcall(GetCurrentKeyBoardFocus)
+    if ok and(focus==nil or focus==U.input)then U.input:SetFocus()end
+end
+function U.AttachMenu()
+    if U.menuAttached or type(Menu)~='table'or type(Menu.ModifyMenu)~='function'then return end
+    U.menuAttached=true
+    for tag in pairs(MENUS)do
+        pcall(Menu.ModifyMenu,tag,function(_,root,context)
+            local ok,spec=pcall(U.MenuSpec,tag,context)
+            if not ok or not spec or type(root)~='table'or type(root.CreateButton)~='function'then return end
+            if root.CreateDivider then root:CreateDivider()end
+            root:CreateButton(Z.L('In Zenial Chat flüstern','Whisper in Zenial Chat'),function()U.OpenFromMenu(spec)end)
+        end)
+    end
 end
 U.hooked={}
 local function hook(owner,label,key,fn)
@@ -187,6 +231,7 @@ function U.InstallHooks()
     hook(util,'ChatFrameUtil','InsertLink',onLink);hook(_G,'_G','ChatEdit_InsertLink',onLink)
     hook(util,'ChatFrameUtil','SendTell',onTell);hook(_G,'_G','ChatFrame_SendTell',onTell)
     hook(util,'ChatFrameUtil','SendBNetTell',onBNetTell);hook(_G,'_G','ChatFrame_SendBNetTell',onBNetTell)
+    U.AttachMenu()
 end
 -- Bytes as the game counts them, the same limit the adapter checks before sending; shown while the input has
 -- text or the keyboard.
