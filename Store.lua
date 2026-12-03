@@ -21,6 +21,8 @@ local defaults = {
     retentionCount = 5000, retentionDays = 0,
     toastDuration = 5, suppressInCombat = false,
     xfChatHint = true,
+    -- Own words that count as a mention besides the character name (B3).
+    mentionWords = {},
 }
 Store.Defaults = defaults
 local enumerations = {
@@ -103,6 +105,7 @@ local function applyDefaults(settings)
         settings.toastPos = nil
     end
     if type(settings.enabledChannels) ~= 'table' then settings.enabledChannels = {} end
+    settings.mentionWords = Store.MentionWords(settings.mentionWords)
     -- Left behind by versions with Community chats.
     settings.clubId, settings.streams = nil, nil
     local notificationDefaults = {
@@ -115,6 +118,8 @@ local function applyDefaults(settings)
         -- The client plays its own raid warning sound; a second one stays opt-in.
         raidWarning = { sound = false, toast = false },
         opposite = { sound = false, toast = false },
+        -- The own name or a keyword in guild, group and channel chats.
+        mentions = { sound = true, toast = true },
     }
     local notifications = ensureTable(settings, 'notifications')
     notifications.community = nil
@@ -148,6 +153,56 @@ function Store.Fold(value)
         if byte == '\151' then return nil end
         return '\195' .. string.char(byte:byte() + 32)
     end))
+end
+
+Store.MENTION_WORDS, Store.MENTION_WORD_CHARS = 20, 32
+-- The keyword list from the text field (comma separated) or a saved list: trimmed, empty and repeated words
+-- dropped, at most 20 words of at most 32 characters. Always a new table.
+function Store.MentionWords(value)
+    local parts = {}
+    if type(value) == 'string' then
+        for part in (value .. ','):gmatch('([^,]*),') do parts[#parts + 1] = part end
+    elseif type(value) == 'table' then
+        for _, part in ipairs(value) do if type(part) == 'string' then parts[#parts + 1] = part end end
+    end
+    local list, seen = {}, {}
+    for _, part in ipairs(parts) do
+        local word = part:gsub('[\r\n]', ' '):match('^%s*(.-)%s*$')
+        -- At most 32 characters, cut at a character boundary.
+        local chars, stop = 0, 0
+        for position, char in word:gmatch('()([%z\1-\127\194-\244][\128-\191]*)') do
+            chars = chars + 1
+            if chars > Store.MENTION_WORD_CHARS then break end
+            stop = position + #char - 1
+        end
+        word = word:sub(1, stop):match('^(.-)%s*$')
+        local folded = Store.Fold(word)
+        if word ~= '' and not seen[folded] then
+            seen[folded] = true; list[#list + 1] = word
+            if #list >= Store.MENTION_WORDS then break end
+        end
+    end
+    return list
+end
+
+-- Whole words: a letter or digit of any script continues a word. Latin-1 signs (lead byte 194), general
+-- punctuation such as … – “ ” (lead byte 226) and emoji (240 and above) do not.
+local function letterAt(text,i)
+    local c=text:byte(i);if not c then return false end
+    if c<128 then return c>=48 and c<=57 or c>=65 and c<=90 or c>=97 and c<=122 end
+    return c~=194 and c~=226 and c<240
+end
+-- The first whole-word occurrence of term in text (both folded) from init on: start and end, or nil.
+function Store.FindWord(text,term,init)
+    if type(text)~='string'or type(term)~='string'or term==''then return nil end
+    local pos=init or 1
+    while true do
+        local a,b=text:find(term,pos,true);if not a then return nil end
+        local before=a-1
+        while before>=1 and(text:byte(before)or 0)>=128 and(text:byte(before)or 0)<192 do before=before-1 end
+        if not(before>=1 and letterAt(text,before))and not letterAt(text,b+1)then return a,b end
+        pos=a+1
+    end
 end
 
 local kindGroups = {

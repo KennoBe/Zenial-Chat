@@ -19,13 +19,14 @@ function S.Parse(raw)
     for term in raw:gmatch('%S+')do terms[#terms+1]=fold(term)end
     return terms,from
 end
--- options: key (one conversation), since (epoch), filter (conversations of all others to include)
+-- options: key (one conversation), since (epoch), filter (conversations of all others to include),
+-- mentions (only messages that mention the player; terms then narrow the list, none needed)
 function S.New(store,raw,options)
     options=options or{}
     local terms,from=S.Parse(raw)
-    local self=setmetatable({store=store,raw=raw,terms=terms,from=from,since=options.since,results={},hits={},count=0,queue={},done=false},S)
+    local self=setmetatable({store=store,raw=raw,terms=terms,from=from,since=options.since,mentions=options.mentions==true,results={},hits={},count=0,queue={},done=false},S)
     local length=0;for _,term in ipairs(terms)do length=length+#term end
-    if length<S.MIN_LENGTH and not from then self.done=true;self.empty=true;return self end
+    if length<S.MIN_LENGTH and not from and not self.mentions then self.done=true;self.empty=true;return self end
     if options.key then
         local c=store:Get(options.key);if c and(not options.filter or options.filter(c))then self.queue[1]=c end
     else
@@ -42,6 +43,7 @@ function S.New(store,raw,options)
 end
 local function matches(self,msg)
     if msg.context or msg.deleted then return false end
+    if self.mentions and msg.mention~=true then return false end
     if self.from then
         local name=Z.Store.Fold(Z.Plain(msg.outgoing and msg.ownCharacter or msg.sender))
         if not name:find(self.from,1,true)then return false end
@@ -74,13 +76,27 @@ function S:Step(budget)
                 local hit=self.hits[conv.key]
                 if hit then hit.count=hit.count+1
                 else self.hits[conv.key]={count=1,newest=msg.id}end
-                if #self.results<S.MAX_RESULTS then self.results[#self.results+1]={key=conv.key,msg=msg}end
+                if self.mentions then
+                    -- Across conversations the newest come first: keep all for now, trim from time to time.
+                    self.results[#self.results+1]={key=conv.key,msg=msg}
+                    if #self.results>=2*S.MAX_RESULTS then self:Newest()end
+                elseif #self.results<S.MAX_RESULTS then self.results[#self.results+1]={key=conv.key,msg=msg}end
             end
             self.cursor=self.cursor-1
         end
         budget=budget-1
     end
+    if self.done and self.mentions then self:Newest()end
     return found
+end
+-- Mentions: newest first over all conversations, at most MAX_RESULTS.
+function S:Newest()
+    table.sort(self.results,function(a,b)
+        local x,y=tonumber(a.msg.at)or 0,tonumber(b.msg.at)or 0
+        if x~=y then return x>y end
+        return tostring(a.key)<tostring(b.key)
+    end)
+    for i=#self.results,S.MAX_RESULTS+1,-1 do self.results[i]=nil end
 end
 -- The messages around a hit, for its tooltip.
 function S.Context(store,hit,around)

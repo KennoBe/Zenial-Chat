@@ -174,15 +174,18 @@ function F.Linkify(text)
     if type(text)~='string'or text==''then return text end
     return mapPlain(text,linkifyPlain)
 end
+F.FindWord=Z.Store.FindWord
 -- Marks search terms in the plain stretches. Fold keeps the byte length, so positions carry over.
-function F.Highlight(text,terms)
+-- words: only whole words (mentions).
+function F.Highlight(text,terms,words)
     if type(text)~='string'or type(terms)~='table'or #terms==0 then return text end
     return mapPlain(text,function(plain)
         local folded=F.Fold(plain);local out={};local pos=1
         while pos<=#plain do
             local first,last
             for _,term in ipairs(terms)do
-                local a,b=folded:find(term,pos,true)
+                local a,b
+                if words then a,b=F.FindWord(folded,term,pos)else a,b=folded:find(term,pos,true)end
                 if a and(not first or a<first)then first,last=a,b end
             end
             if not first then break end

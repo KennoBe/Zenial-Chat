@@ -37,10 +37,14 @@ function N.Incoming(conv,message,added)
     local category=Z.Store.Group(conv.kind);if category=='people'then category=conv.kind=='BN_WHISPER'and'bnet'or'whispers'end
     if message.raidWarning then category='raidWarning'end
     local pref=Z.store.settings.notifications[category]or{}
+    -- A mention alerts by its own row as well, even where the chat type is silent; its sound wins when it is on.
+    local mention=message.mention==true and Z.store.settings.notifications.mentions or nil
+    local soundCategory,soundPref=category,pref
+    if mention and mention.sound then soundCategory,soundPref='mentions',mention end
     -- A conversation set to "always" alerts whatever its chat type does; muting still wins.
     local always=conv.notify=='always'
     local quiet=conv.muted or Z.store.settings.suppressInCombat and inCombat()
-    if not quiet and(pref.sound or always)then playIncoming(category,pref)end
+    if not quiet and(pref.sound or mention and mention.sound or always)then playIncoming(soundCategory,soundPref)end
     local opened=false
     if Z.store.settings.autoOpen and(conv.kind=='WHISPER'or conv.kind=='BN_WHISPER')then
         -- Opening is explicitly opt-in; never change an already visible chat, steal focus or open in combat.
@@ -49,7 +53,7 @@ function N.Incoming(conv,message,added)
         end
     end
     -- A window that opened for this message is the notice.
-    if not quiet and not opened and(pref.toast or always)then N.Toast(conv,message)end
+    if not quiet and not opened and(pref.toast or mention and mention.toast or always)then N.Toast(conv,message)end
 end
 N.DEFAULT_POS={point='TOPRIGHT',relPoint='TOPRIGHT',x=-28,y=-140}
 local FADE_SECONDS=.35

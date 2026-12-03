@@ -613,6 +613,35 @@ function A:Send(c,text,opts)
  if not ok or result==false then a.state='failed';return false,self:Text(result)or L('Senden fehlgeschlagen.','Send failed.'),a.id end
  return true,nil,a.id
 end
+-- Mentions (B1): the own character name without realm and the keywords, folded. Built again only when the
+-- name or the keyword list (a new table on every change) differs from the last build.
+local mentionKinds={GUILD=true,OFFICER=true,PARTY=true,RAID=true,INSTANCE_CHAT=true,CHANNEL=true}
+function A:MentionTerms()
+ local name=self.me.name;local words=self.store.settings.mentionWords
+ local cache=self.mentionCache
+ if cache and cache.name==name and cache.words==words then return cache.terms end
+ local terms,seen={},{}
+ local function add(value)
+  value=type(value)=='string'and fold(value)or''
+  if value~=''and not seen[value]then seen[value]=true;terms[#terms+1]=value end
+ end
+ if type(name)=='string'and name~=''then
+  if self.regionalNames then
+   -- "First Surname": the full name and the first name.
+   add(name);local first=name:match('^(%S+) %S+$');if first then add(first)end
+  else add(name:match('^([^%-]+)')or name)end
+ end
+ for _,word in ipairs(type(words)=='table'and words or{})do add(word)end
+ self.mentionCache={name=name,words=words,terms=terms}
+ return terms
+end
+-- True when the text names the player or a keyword as a whole word.
+function A:Mentions(text)
+ local terms=self:MentionTerms();if #terms==0 or type(text)~='string'then return false end
+ local plain=fold((Z.Plain or Z.Store.Plain)(text));local find=Z.Store.FindWord
+ for i=1,#terms do if find(plain,terms[i])then return true end end
+ return false
+end
 function A:OnEvent(event,...)
  if self.presence then self.presence:OnEvent(event,...)end
  -- A merge that waited for the end of combat runs now.
@@ -702,6 +731,7 @@ function A:OnEvent(event,...)
  self.serial=self.serial+1;local line=self:Safe(args[11])and args[11]
  local id=line and line~=0 and'chat:'..self:Scope()..':'..self.session..':'..tostring(line)or'local:'..self.session..':'..self.serial
  local row={id=id,at=now(),sender=outgoing and self.me.name or sender,text=text,outgoing=outgoing==true,ownCharacter=outgoing and self.me.name or nil,senderClass=outgoing and self.me.classFile or senderClass,senderGuid=not outgoing and guid and guid:match('^Player%-')and guid or nil,raidWarning=raidWarning or nil}
+ if not outgoing and mentionKinds[c.kind]and self:Mentions(text)then row.mention=true end
  local msg,added=self.store:Append(c,row,Z.IsVisibleAtEnd and Z.IsVisibleAtEnd(c.key)or false)
  return c,msg,added
 end

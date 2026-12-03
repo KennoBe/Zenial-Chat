@@ -8,7 +8,7 @@ local TOGGLE_WIDTH,REMOVE_WIDTH=110,84
 local LIST_TOP=86
 local periods={{0,'Gesamter Zeitraum','Any time'},{1,'Heute','Today'},{7,'7 Tage','7 days'},{30,'30 Tage','30 days'}}
 local function clock()return Z.Clock()end
-U.searchMode='messages' -- or 'bookmarks': the same panel lists the bookmarks
+U.searchMode='messages' -- or 'bookmarks' / 'mentions': the same panel lists the bookmarks or the mentions
 local function escape(text)return(tostring(text):gsub('|','||'))end
 -- Sidebar ------------------------------------------------------------------------------------
 -- The sidebar filter runs in slices too. Its first slice runs at once, so a small archive gets
@@ -46,7 +46,9 @@ local function startPanel(keepScroll)
         U.panelStale=false;if not keepScroll then U.searchListScroll=0 end
         U.RefreshSearchPanel();return
     end
-    U.panelSearch=Z.Search.New(Z.store,text,{key=key,since=sinceFor(U.searchDays or 0),filter=U.ListFilter})
+    U.panelSearch=Z.Search.New(Z.store,text,{key=key,since=sinceFor(U.searchDays or 0),filter=U.ListFilter,mentions=U.searchMode=='mentions'})
+    -- The words that made a message a mention are marked in its line, as whole words.
+    if U.panelSearch.mentions and Z.adapter then U.panelSearch.marks=Z.adapter:MentionTerms()end
     U.panelStale=false;U.searchListScroll=0
     U.panelSearch:Step();U.RefreshSearchPanel()
 end
@@ -93,13 +95,19 @@ local function listMessages(run)
             local who=hit.msg.outgoing and hit.msg.ownCharacter or hit.msg.sender
             row.title:SetText(Z.Format.ConversationLabel(conv)..' · '..Z.Plain(who)..' · '..Z.Format.Stamp('%d.%m.%Y %H:%M',hit.msg.at))
             T.Place(row.title,10,6,width-20,16,row)
-            row.snippet:SetText(Z.Format.Highlight(Z.Search.Snippet(hit.msg,run.terms),run.terms))
+            local snippet=Z.Format.Highlight(Z.Search.Snippet(hit.msg,run.marks or run.terms),run.terms)
+            if run.marks then snippet=Z.Format.Highlight(snippet,run.marks,true)end
+            row.snippet:SetText(snippet)
             T.Place(row.snippet,10,25,width-20,18,row)
         end
     end
     for i=used+1,#U.searchRows do U.searchRows[i]:Hide()end
     local status
     if not run or run.empty then status=Z.L('Mindestens zwei Zeichen. Absender: von:Name, ganzer Name: von:"Vorname Nachname"','At least two characters. Sender: from:Name, full name: from:"First Last"')
+    elseif run.mentions and run.done and run.count==0 then status=Z.L('Keine Erwähnungen gefunden.','No mentions found.')
+    elseif run.mentions and run.done then
+        status=string.format(Z.L('%d Erwähnungen','%d mentions'),run.count)
+        if run.count>#results then status=status..string.format(Z.L(' · die neuesten %d angezeigt',' · newest %d shown'),#results)end
     elseif run.done then
         status=string.format(Z.L('%d Treffer','%d results'),run.count)
         if run.count>#results then status=status..string.format(Z.L(' · die neuesten %d angezeigt',' · newest %d shown'),#results)end
@@ -149,15 +157,18 @@ function U.RefreshSearchPanel()
     for _,period in ipairs(periods)do if period[1]==(U.searchDays or 0)then U.searchPeriodButton.label:SetText(Z.L(period[2],period[3]))end end
     U.searchHistoryButton:SetShown(Z.store.settings.searchHistoryEnabled==true and not bookmarks)
     Z.ChatTheme.SetActive(U.searchBookmarksButton,bookmarks)
+    Z.ChatTheme.SetActive(U.searchMentionsButton,U.searchMode=='mentions')
 end
 function U.LayoutSearch()
     if not U.searchPanel then return end
     local T=Z.ChatTheme;local w=U.chatPanel:GetWidth();local h=U.chatPanel:GetHeight()
     T.Place(U.searchPanel,5,62,w-10,h-68,U.chatPanel)
     local pw=w-10;local ph=h-68
-    -- Field, mode button and close button share the top row; without the bookmark module the field keeps the room.
+    -- Field, mode buttons and close button share the top row; without the bookmark module the field keeps its room.
     local has=Z.Bookmarks~=nil;local toggleX=pw-40-TOGGLE_WIDTH-6
-    T.Place(U.searchBox,8,8,has and toggleX-14 or pw-54,32,U.searchPanel)
+    local mentionsX=(has and toggleX or pw-40)-TOGGLE_WIDTH-6
+    T.Place(U.searchBox,8,8,mentionsX-14,32,U.searchPanel)
+    T.Place(U.searchMentionsButton,mentionsX,10,TOGGLE_WIDTH,28,U.searchPanel)
     T.Place(U.searchBookmarksButton,toggleX,10,TOGGLE_WIDTH,28,U.searchPanel);U.searchBookmarksButton:SetShown(has)
     T.Place(U.searchClose,pw-40,10,28,28,U.searchPanel)
     T.Place(U.searchScopeButton,8,46,math.min(190,(pw-24)*.38),30,U.searchPanel)
@@ -181,6 +192,9 @@ local function buildPanel()
     U.searchBookmarksButton=T.Chip(f,Z.L('Lesezeichen','Bookmarks'),function()
         U.searchMode=U.searchMode=='bookmarks'and'messages'or'bookmarks';startPanel()
     end);U.searchBookmarksButton.tip=Z.L('Lesezeichen zeigen','Show bookmarks')
+    U.searchMentionsButton=T.Chip(f,Z.L('Erwähnungen','Mentions'),function()
+        U.searchMode=U.searchMode=='mentions'and'messages'or'mentions';startPanel()
+    end);U.searchMentionsButton.tip=Z.L('Nachrichten zeigen, die dich erwähnen','Show messages that mention you')
     U.searchScopeButton=T.Dropdown(T.Button(f,'',function(self)
         local items={{text=Z.L('Alle Gespräche','All conversations'),run=function()U.searchScope='all';startPanel()end}}
         local conv=U.searchKey and Z.store:Get(U.searchKey)

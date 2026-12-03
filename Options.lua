@@ -333,9 +333,17 @@ function builders.notifications(page,view)
     note(form,'Stummgeschaltete Gespräche behalten ihren Ungelesen-Zähler, spielen aber keinen Ton und zeigen keinen Hinweis.','Muted conversations keep unread counts, but do not play a sound or show a notification.')
     note(form,'Der Client spielt bei Flüstern und Schlachtzugswarnungen selbst einen Ton. Ein Ton hier kommt zusätzlich hinzu; pro Sekunde spielt Zenial Chat höchstens einen.','The client plays its own sound for whispers and raid warnings. A sound here comes on top; Zenial Chat plays at most one per second.')
     local isWide=matrixHead(form)
-    for _,group in ipairs({{'whispers','Flüstern','Whispers'},{'bnet','Battle.net','Battle.net'},{'guild','Gilde & Offizier','Guild & officer'},{'groups','Gruppen','Groups'},{'raidWarning','Schlachtzugswarnungen','Raid warnings'},{'channels','Öffentliche Kanäle','Public channels'},{'opposite','Gegnerische Fraktion','Opposite faction'}})do
+    for _,group in ipairs({{'whispers','Flüstern','Whispers'},{'bnet','Battle.net','Battle.net'},{'guild','Gilde & Offizier','Guild & officer'},{'groups','Gruppen','Groups'},{'raidWarning','Schlachtzugswarnungen','Raid warnings'},{'channels','Öffentliche Kanäle','Public channels'},{'opposite','Gegnerische Fraktion','Opposite faction'},{'mentions','Erwähnungen','Mentions'}})do
         matrixRow(form,group,isWide)
     end
+    -- Keywords besides the character name; the field takes a comma separated list, the store keeps it cleaned up.
+    local words=form:Input({key='mentionWords',label=t('Stichwörter für Erwähnungen','Keywords for mentions'),
+        desc=t('Dein Charaktername zählt immer. Mehrere Wörter mit Komma trennen.','Your character name always counts. Separate several words with commas.'),
+        maxLetters=Z.Store.MENTION_WORDS*(Z.Store.MENTION_WORD_CHARS+2),
+        get=function()return table.concat(Z.store.settings.mentionWords or{},', ')end,
+        set=function(value)U.SetSetting('mentionWords',Z.Store.MentionWords(value))end})
+    -- The interface font of the chat window, with its fallback, like every other field here.
+    Z.ChatTheme.Font(words.control,12,false,'text')
     form:Card(t('Direktnachrichten','Direct messages'))
     toggle(form,'autoOpen','Bei Direktnachrichten automatisch öffnen (nicht im Kampf)','Open automatically for direct messages (not in combat)')
     toggle(form,'openGameWhispers','Flüstern aus Spielmenüs hier öffnen','Open whispers from game menus here')
