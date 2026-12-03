@@ -130,16 +130,16 @@ local function layout(f)
     local row=failed or f.edit:HasFocus()and reply;local y=reply and ROW_Y or PLAIN_ROW_Y
     f.editBg:SetShown(reply);f:SetHeight(row and y+20 or reply and 108 or 80)
     f.keys:SetShown(row and not failed);f.count:SetShown(row and not failed)
-    f.open:SetShown(failed);f.native:SetShown(failed and f.nativeOffered==true)
+    f.open:SetShown(failed)
     T.Place(f.keys,10,y,200,16,f);T.Place(f.count,230,y,80,16,f)
-    T.Place(f.open,10,y-2,f.nativeOffered and 140 or 170,20,f);T.Place(f.native,156,y-2,154,20,f)
+    T.Place(f.open,10,y-2,170,20,f)
     refreshRows()
 end
 local function setBody(f,text,color)
     f.body:SetText(text);f.body:SetTextColor(Z.ChatTheme.Color(color or'text'))
 end
-local function showError(f,message,native)
-    N.state='error';f.nativeOffered=native==true;setBody(f,message,'red');layout(f)
+local function showError(f,message)
+    N.state='error';setBody(f,message,'red');layout(f)
 end
 local function indexOf(key)for i,k in ipairs(N.queue)do if k==key then return i end end end
 local function unqueue(key)
@@ -216,7 +216,13 @@ function N.Submit()
     local f=N.frame;local c=f and f.replyKey and Z.store:Get(f.replyKey);if not c then return end
     local text=f.edit:GetText();if not text:find('%S')then return end
     if N.state=='error'then N.state=nil;setBody(f,f.message or'')end
-    if Z.adapter:Locked()then showError(f,Z.L('Senden ist gerade gesperrt.','Sending is locked right now.'),true);return end
+    -- The game's chat line is never opened from here: chat type and recipient written by addon code stay tainted,
+    -- and the game then blocks the player's own whispers from that line (ZenialCommunity WHISPER-BOX.md). The
+    -- text stays in the field; the hint names the command for the chat.
+    if Z.adapter:Locked()then
+        local who=c.kind=='BN_WHISPER'and c.name or c.target or c.name or''
+        showError(f,string.format(Z.L('Senden ist gerade gesperrt. Schreib im Chat /w %s.','Sending is locked right now. Type /w %s in the chat.'),tostring(who)));return
+    end
     -- A warning about an offline contact is confirmed by sending the same text again.
     local confirm=N.offlineConfirm;N.offlineConfirm=nil
     local force=confirm~=nil and confirm.key==c.key and confirm.text==text
@@ -248,13 +254,6 @@ local function buildFrame()
     f.count=T.Text(f,'',11,false,'muted');f.count:SetJustifyH('RIGHT')
     f.open=smallButton(f,Z.L('Im Chatfenster öffnen','Open in chat window'),function()
         local key=f.key;N.HideAll();if key then Z.UI.Select(key)end
-    end)
-    f.native=smallButton(f,Z.L('In der Chatzeile öffnen','Open in chat line'),function()
-        local c=f.replyKey and Z.store:Get(f.replyKey);if not c then return end
-        local opened,carried=Z.adapter:OpenNative(c,f.edit:GetText())
-        -- Only a text the chat line really took over leaves the draft; otherwise it stays for the window.
-        if opened then if carried then Z.store:SetDraft(c.key,'')end;N.Dismiss()
-        else showError(f,Z.L('Die Chatzeile ließ sich nicht öffnen.','The chat line could not be opened.'),true)end
     end)
     f.edit:SetScript('OnTextChanged',function()
         if N.loading or not f.replyKey then return end
@@ -302,7 +301,7 @@ function present(f,conv)
     T.SetIcon(f.icon,{kind=conv.kind,classFile=class})
     f.key=conv.key;f.conv=conv;f.title:SetText(Z.Format.ConversationLabel(conv))
     if class then T.NameColor(f.title,class)else f.title:SetTextColor(T.Color('goldBright'))end
-    f.sub:SetText(subLine(conv,person));N.state=nil;f.nativeOffered=false
+    f.sub:SetText(subLine(conv,person));N.state=nil
     local c=replyConversation(conv);f.replyKey=c and c.key or nil
     if c then
         -- No byte cap on the field: it would cut a longer draft from the window. The counter and the adapter guard the limit.
@@ -358,7 +357,7 @@ function N.OnRecovery(key)
                 -- The adapter already put a text with a known reason back into the empty draft.
                 if restored then Z.adapter:DismissRecovery(id)
                 elseif(c.draft or'')==''then Z.store:SetDraft(key,sent.text);Z.adapter:DismissRecovery(id)end
-                takeOver(f,c);showError(f,reason,false)
+                takeOver(f,c);showError(f,reason)
             end
             return
         end
@@ -371,7 +370,7 @@ function N.CheckAttempt(id)
     local c=Z.store:Get(sent.key);if not c then return end
     local f=N.frame or buildFrame();local message=Z.L('Zustellung unbestätigt.','Delivery unconfirmed.')
     if N.Busy()and f.key~=sent.key then enqueue(c,message);return end
-    takeOver(f,c);showError(f,message,false)
+    takeOver(f,c);showError(f,message)
 end
 -- Shows the notice with sample text, so that position and duration can be judged.
 function N.Preview()
