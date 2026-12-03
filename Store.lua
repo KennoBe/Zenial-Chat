@@ -15,7 +15,7 @@ local defaults = {
     channelLabels = 'full', sidebarCompact = false,
     layoutStyle = 'bubbles', groupMessages = false, fontFace = 'noto', fontOutline = 'none', lineSpacing = 0,
     urlLinks = true, quoteFormat = 'sender',
-    inputHistory = true, inputHistoryScope = 'conversation',
+    inputHistory = true, inputHistoryScope = 'conversation', atComplete = true,
     rememberScroll = true, fadeEnabled = false, fadeAfter = 30, fadeAlpha = .25,
     searchHistoryEnabled = false,
     retentionCount = 5000, retentionDays = 0,
@@ -86,7 +86,7 @@ local function applyDefaults(settings)
     end
     local booleanKeys = { 'previews', 'locked', 'focusOnOpen', 'autoOpen', 'openGameWhispers', 'publicChannels', 'minimapHidden',
         'classColors', 'dateSeparators', 'sidebarCompact', 'groupMessages', 'urlLinks', 'inputHistory',
-        'rememberScroll', 'fadeEnabled', 'searchHistoryEnabled', 'suppressInCombat', 'xfChatHint' }
+        'rememberScroll', 'fadeEnabled', 'searchHistoryEnabled', 'suppressInCombat', 'xfChatHint', 'atComplete' }
     for _, key in ipairs(booleanKeys) do
         if type(settings[key]) ~= 'boolean' then settings[key] = defaults[key] end
     end

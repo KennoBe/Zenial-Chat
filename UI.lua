@@ -698,6 +698,7 @@ function U.Layout()
     if U.LayoutOptions then U.LayoutOptions()end
     if U.LayoutQuick then U.LayoutQuick()end
     if U.LayoutSearch then U.LayoutSearch()end
+    if Z.Complete then Z.Complete.Layout()end
     U.indexDirty=true;U.indexFull=true;U.layoutRunning=false;U.Refresh()
 end
 function U.Build()
@@ -755,13 +756,20 @@ function U.Build()
         if not U.loadingDraft and not U.historyPos and selected()then Z.store:SetDraft(selected().key,self:GetText())end
         U.placeholder:SetShown(self:GetText()=='')
         U.UpdateCount()
+        if Z.Complete then Z.Complete.Update()end
     end)
     U.inputCount=T.Text(U.composer,'',11,false,'muted');U.inputCount:SetJustifyH('RIGHT');U.inputCount:Hide()
     U.input:SetScript('OnEditFocusGained',U.UpdateCount);U.input:HookScript('OnEditFocusLost',U.UpdateCount)
+    U.input:HookScript('OnEditFocusLost',function()if Z.Complete then Z.Complete.Close()end end)
     U.InstallHooks()
-    U.input:SetScript('OnEnterPressed',function(self)if IsShiftKeyDown and IsShiftKeyDown()then self:Insert('\n')else U.Submit()end end)
-    U.input:SetScript('OnEscapePressed',function(self)if self:HasFocus()then self:ClearFocus()else f:Hide()end end)
-    U.input:SetScript('OnArrowPressed',function(_,key)U.HistoryArrow(key)end)
+    -- While the @-name list is open, Tab/Enter take a name, Escape closes only the list and the arrows move in it.
+    local function complete(key)return Z.Complete~=nil and Z.Complete.Key(key)end
+    U.input:SetScript('OnEnterPressed',function(self)
+        if IsShiftKeyDown and IsShiftKeyDown()then self:Insert('\n')elseif not complete('ENTER')then U.Submit()end
+    end)
+    U.input:SetScript('OnTabPressed',function()complete('TAB')end)
+    U.input:SetScript('OnEscapePressed',function(self)if complete('ESCAPE')then return end;if self:HasFocus()then self:ClearFocus()else f:Hide()end end)
+    U.input:SetScript('OnArrowPressed',function(_,key)if not complete(key)then U.HistoryArrow(key)end end)
     U.send=T.Button(U.composer,'',U.Submit,'primary');T.Glyph(U.send,'chevronRight',16);U.send.tip=Z.L('Nachricht senden · Enter','Send message · Enter')
     U.reply=T.Button(U.composer,Z.L('Mit Phrase antworten','Reply with a phrase'),function()if Z.Opposite then Z.Opposite.OpenPhrases()end end,'primary');U.reply:Hide()
     U.readOnlyNote=T.Text(U.composer,'',12,false,'muted');U.readOnlyNote:SetJustifyH('CENTER');U.readOnlyNote:Hide()
