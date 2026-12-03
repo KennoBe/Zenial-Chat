@@ -338,6 +338,7 @@ function builders.notifications(page,view)
     end
     form:Card(t('Direktnachrichten','Direct messages'))
     toggle(form,'autoOpen','Bei Direktnachrichten automatisch öffnen (nicht im Kampf)','Open automatically for direct messages (not in combat)')
+    toggle(form,'openGameWhispers','Flüstern aus Spielmenüs hier öffnen','Open whispers from game menus here')
     form:Card(t('Hinweis','Notice'))
     slider(form,'toastDuration','Hinweis-Dauer','Notice duration',2,15,1,seconds)
     toggle(form,'suppressInCombat','Im Kampf keine Töne und Hinweise','No sounds or notices in combat')

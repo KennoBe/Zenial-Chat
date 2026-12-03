@@ -21,7 +21,7 @@ frame:SetScript('OnEvent',function(_,event,...)
     if Z.Adapter.quiet and Z.Adapter.quiet[event]then Z.adapter:OnEvent(event,...);return end
     local c,row,added
     if Z.Opposite and Z.Opposite.handles[event]then c,row,added=Z.Opposite.OnEvent(event,...);if Z.Calibration then pcall(Z.Calibration.OnEvent,event,...)end else c,row,added=Z.adapter:OnEvent(event,...)end
-    if event=='PLAYER_LOGIN'then Z.adapter:RefreshIdentity();Z.UI.CreateMinimapButton();Z.NativeChat.Initialize();if Z.ChatHint then pcall(Z.ChatHint.Initialize)end end
+    if event=='PLAYER_LOGIN'then Z.adapter:RefreshIdentity();Z.UI.CreateMinimapButton();Z.UI.InstallHooks();Z.NativeChat.Initialize();if Z.ChatHint then pcall(Z.ChatHint.Initialize)end end
     Z.Notifications.Incoming(c,row,added)
     -- A chat line that stored nothing changes nothing on screen; stored lines and identity changes refresh via the store.
     if not c and event:find('^CHAT_MSG_')then return end

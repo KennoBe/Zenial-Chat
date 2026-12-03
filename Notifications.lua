@@ -30,6 +30,7 @@ end
 local function inCombat()
     return Z.Call(UnitAffectingCombat,'player')==true or Z.Call(InCombatLockdown)==true
 end
+N.InCombat=inCombat
 function N.Incoming(conv,message,added)
     if not added or not conv or not message or message.outgoing or message.context or message.deleted then return end
     if Z.IsVisibleAtEnd(conv.key)then return end

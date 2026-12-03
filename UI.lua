@@ -135,24 +135,68 @@ function U.Submit()
         U.Notice(err or Z.L('Nachricht konnte nicht gesendet werden.','Message could not be sent.'))
     end
 end
--- Installed once; chains through whatever function was there at install time and
--- only claims a link while this window is shown and its input has focus.
-local function installLinks()
-    U.linkInstalled=U.linkInstalled or{}
-    local function install(owner,key)
-        if U.linkInstalled[key]or type(owner)~='table'or type(owner[key])~='function'then return end
-        local original=owner[key]
-        owner[key]=function(link,...)
-            if not U.linkInserting and U.frame and U.input and U.frame:IsShown()and U.input:HasFocus()and Z.Safe(link)and type(link)=='string'then
-                U.linkInserting=true;local ok,err=pcall(U.input.Insert,U.input,link);U.linkInserting=false
-                if not ok then error(err,0)end
-                return true
-            end
-            return original(link,...)
-        end
-        U.linkInstalled[key]=true
-    end
-    install(ChatFrameUtil,'InsertLink');install(_G,'ChatEdit_InsertLink')
+-- Blizzard's functions are only observed after they ran (hooksecurefunc), never replaced, and Blizzard's chat
+-- line is never touched from here. When one native path calls the other, the hook of each sees the same call:
+-- the same value within the same frame (same GetTime) is handled once.
+local function repeated(slot,value)
+    local now=Z.Clock();local last=U.hookLast and U.hookLast[slot]
+    if last and last.value==value and last.at==now then return true end
+    U.hookLast=U.hookLast or{};U.hookLast[slot]={value=value,at=now};return false
+end
+-- A shift-clicked link lands in this window's input only while the window is shown and the input has the keyboard.
+local function onLink(link)
+    if not(U.frame and U.input and U.frame:IsShown()and U.input:HasFocus())then return end
+    if not Z.Safe(link)or type(link)~='string'or link==''or repeated('link',link)then return end
+    U.input:Insert(link)
+end
+-- "Whisper" chosen in a game menu: the conversation is selected and the window shows. The keyboard stays where
+-- the game put it (its chat line); no focus is taken. A hidden window does not open in combat.
+local function showFromGame(spec)
+    local hidden=not U.frame or not U.frame:IsShown()
+    if hidden and Z.Notifications.InCombat()then return end
+    local c=Z.store:Ensure(spec);if c then U.Select(c.key)end
+end
+local function gameWhispersOn()return Z.ready and Z.store and Z.adapter and Z.store.settings.openGameWhispers==true end
+local function onTell(name)
+    if not gameWhispersOn()then return end
+    local a=Z.adapter;name=a:Text(name);name=name and name:match('^%s*(.-)%s*$')
+    -- A token or markup is not a character name.
+    if not name or name==''or name:find('|',1,true)then return end
+    local own=a:NameKey(a.me.name);if own and a:NameKey(name)==own then return end
+    if repeated('tell',name)then return end
+    showFromGame({kind='WHISPER',target=a:FullName(name,a.me.realm)or name,name=name,scope=a.me.realm})
+end
+local function onBNetTell(name)
+    if not gameWhispersOn()then return end
+    local a=Z.adapter;name=a:Text(name);if not name or name==''or repeated('bnet',name)then return end
+    -- Only a friend found without doubt; the conversation is keyed by BattleTag like an incoming whisper.
+    local tag,account=a:AccountByName(name);if not tag then return end
+    showFromGame({kind='BN_WHISPER',target=tag,name=account})
+end
+U.hooked={}
+local function hook(owner,label,key,fn)
+    local id=label..'.'..key
+    if U.hooked[id]or type(hooksecurefunc)~='function'or type(owner)~='table'or type(owner[key])~='function'then return end
+    local ok
+    if owner==_G then ok=pcall(hooksecurefunc,key,fn)else ok=pcall(hooksecurefunc,owner,key,fn)end
+    U.hooked[id]=ok or nil
+end
+-- Idempotent: each function is hooked at most once.
+function U.InstallHooks()
+    local util=type(ChatFrameUtil)=='table'and ChatFrameUtil or nil
+    hook(util,'ChatFrameUtil','InsertLink',onLink);hook(_G,'_G','ChatEdit_InsertLink',onLink)
+    hook(util,'ChatFrameUtil','SendTell',onTell);hook(_G,'_G','ChatFrame_SendTell',onTell)
+    hook(util,'ChatFrameUtil','SendBNetTell',onBNetTell);hook(_G,'_G','ChatFrame_SendBNetTell',onBNetTell)
+end
+-- Bytes as the game counts them, the same limit the adapter checks before sending; shown while the input has
+-- text or the keyboard.
+function U.UpdateCount()
+    local f=U.inputCount;if not f then return end
+    local c=selected();local text=U.input:GetText()or''
+    local show=c~=nil and U.inputBackground:IsShown()and(text~=''or U.input:HasFocus())
+    f:SetShown(show);if not show then return end
+    local max=c.kind=='BN_WHISPER'and 500 or 255
+    f:SetText(#text..'/'..max);f:SetTextColor(Z.ChatTheme.Color(#text>max and'red'or'muted'))
 end
 -- terms (optional) highlights what was searched for in the opened conversation.
 function U.Select(key,messageId,terms)
@@ -561,6 +605,7 @@ function U.Refresh()
     U.readOnlyNote:SetText(note or'');U.readOnlyNote:SetShown(note~=nil)
     U.inputBackground:SetShown(not phrase and not note);U.send:SetShown(not phrase and not note);U.reply:SetShown(phrase)
     U.placeholder:SetShown(not phrase and not note and U.input:GetText()=='')
+    U.UpdateCount()
     if U.LayoutQuick then U.LayoutQuick()end
     Z.Transcript.Render(U)
     U.RefreshRecovery()
@@ -641,6 +686,8 @@ function U.Layout()
     T.Place(U.inputBackground,10,24,content-sendWidth-38,38,U.composer)
     U.input:SetWidth(content-sendWidth-46);U.input:SetHeight(34)
     T.Place(U.placeholder,12,9,math.max(40,content-sendWidth-70),22,U.inputBackground)
+    -- Above the right end of the input, in the free strip at the top of the composer.
+    T.Place(U.inputCount,content-sendWidth-118,5,90,16,U.composer)
     T.Place(U.notice,14,h-174,content-30,30,U.chatPanel)
     T.Place(U.newest,math.max(12,(content-270)/2),h-181,math.min(270,content-28),28,U.chatPanel)
     T.Place(U.recovery,14,h-181,math.min(300,content-28),28,U.chatPanel)
@@ -707,8 +754,11 @@ function U.Build()
         if U.historyPos and self:GetText()~=U.historyValue then U.historyPos=nil;U.historyDraft=nil end
         if not U.loadingDraft and not U.historyPos and selected()then Z.store:SetDraft(selected().key,self:GetText())end
         U.placeholder:SetShown(self:GetText()=='')
+        U.UpdateCount()
     end)
-    U.input:SetScript('OnEditFocusGained',installLinks);installLinks()
+    U.inputCount=T.Text(U.composer,'',11,false,'muted');U.inputCount:SetJustifyH('RIGHT');U.inputCount:Hide()
+    U.input:SetScript('OnEditFocusGained',U.UpdateCount);U.input:HookScript('OnEditFocusLost',U.UpdateCount)
+    U.InstallHooks()
     U.input:SetScript('OnEnterPressed',function(self)if IsShiftKeyDown and IsShiftKeyDown()then self:Insert('\n')else U.Submit()end end)
     U.input:SetScript('OnEscapePressed',function(self)if self:HasFocus()then self:ClearFocus()else f:Hide()end end)
     U.input:SetScript('OnArrowPressed',function(_,key)U.HistoryArrow(key)end)

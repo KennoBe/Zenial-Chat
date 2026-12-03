@@ -501,6 +501,22 @@ function A:ResolveAccount(tag,fresh)
  if found==nil then self.accountMiss[want]=clock()else self.accountMiss[want]=nil end
  return found
 end
+-- The friend whose account name (as the game passes it to its whisper menu) or BattleTag is name. More than one
+-- account matching is no answer. Returns BattleTag and account name.
+function A:AccountByName(name)
+ name=self:Text(name);if not name or name==''then return nil end
+ local p=self.api;local n=self:Call(p.BNGetNumFriends);if not self:Safe(n)or type(n)~='number'then return nil end
+ local want=name:lower();local tag,account
+ for i=1,n do
+  local info=self:Table(self:Call(p.C_BattleNet and p.C_BattleNet.GetFriendAccountInfo,i))
+  local t=info and self:Text(info.battleTag);local a=info and self:Text(info.accountName)
+  if t and t~=''and(a==name or t:lower()==want)then
+   if tag and tag:lower()~=t:lower()then return nil end
+   tag,account=t,a or t
+  end
+ end
+ return tag,account
+end
 function A:NewAttempt(c,text)
  self.serial=self.serial+1
  -- A failed send is only asked about right after it failed; later it is just a list entry.
