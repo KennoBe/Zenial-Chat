@@ -198,6 +198,41 @@ function G.DissolveAll(forget)
         if forget then s.list={}end
     end)
 end
+-- The windows `id` can be moved into: other pulled-out single windows and, once each, other groups (by active member).
+function G.MenuTargets(id)
+    local targets,seen={},{};local own=G.GroupOf(id)
+    if not G.Eligible(id)or own and pending(own)then return targets end
+    for other=1,maxWindows()do
+        if other~=id and valid(other)then
+            local group=G.GroupOf(other)
+            if not group then targets[#targets+1]={id=other}
+            elseif not seen[group]and not index(group.members,id)and not pending(group)then
+                seen[group]=true;if valid(group.active)then targets[#targets+1]={id=group.active}end
+            end
+        end
+    end
+    for _,target in ipairs(targets)do
+        local name=Z.Call(FCF_GetChatWindowInfo,target.id)
+        target.name=type(name)=='string'and Z.Safe(name)and name or'#'..target.id
+    end
+    return targets
+end
+function G.SetEnabled(on)
+    local s=G.State();if not s then return end
+    s.off=on~=true;if s.off then G.DissolveAll(true)end
+end
+local function addMenu(owner,root)
+    if not G.Enabled()or type(root)~='table'or type(root.CreateButton)~='function'then return end
+    local id=idOf(owner);if not id or not G.Eligible(id)then return end
+    local group=G.GroupOf(id);if group and pending(group)then return end
+    local targets=G.MenuTargets(id);if #targets==0 and not group then return end
+    if root.CreateDivider then root:CreateDivider()end
+    for _,target in ipairs(targets)do
+        local targetId=target.id
+        root:CreateButton(string.format(Z.L('In Fenster „%s“ verschieben','Move to window "%s"'),target.name),function()G.Move(id,targetId)end)
+    end
+    if group then root:CreateButton(Z.L('Eigenes Fenster','Own window'),function()G.Detach(id)end)end
+end
 local function hookGlobal(name,fn)
     if hooked[name]or type(hooksecurefunc)~='function'or type(_G[name])~='function'then return end
     hooked[name]=pcall(hooksecurefunc,name,function(...)if idle()then pcall(fn,...)end end)
@@ -235,6 +270,9 @@ function G.Apply()
         local id=idOf(tab);local group=id and G.GroupOf(id)
         if group and group.active~=id then guard(Z.Call,FCFTab_UpdateColors,tab,false)end
     end)
-    -- Task 3: the tab menu entries (Menu.ModifyMenu) are installed here, once.
+    -- The tab menu entries of Blizzard's chat tab menu.
+    if not hooked.menu and type(Menu)=='table'and type(Menu.ModifyMenu)=='function'then
+        hooked.menu=pcall(Menu.ModifyMenu,'MENU_FCF_TAB',function(owner,root)pcall(addMenu,owner,root)end)
+    end
     G.Load()
 end

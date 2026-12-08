@@ -77,6 +77,9 @@ function O.Build(form,h)
         form:Toggle({anchor='counter:'..id,label=string.format(Z.L('Zähler: %s (#%d)','Counter: %s (#%d)'),entry.name,entry.id),
             get=function()return options().unreadTabs[id]~=false end,set=function(v)if v then options().unreadTabs[id]=nil else options().unreadTabs[id]=false end end})
     end
+    form:Card(t('Tab-Gruppen','Tab groups'))
+    form:Toggle({label=t('Tab-Gruppen für herausgezogene Fenster','Tab groups for pulled-out windows'),
+        get=function()local s=Z.TabGroups.State();return not(s and s.off)end,set=function(v)Z.TabGroups.SetEnabled(v)end})
     form:Card(t('Native Darstellung','Native appearance'))
     if N.ZenialUIStyles()then note(form,'Das Aussehen der Chatfenster steuert ZENIAL UI.','ZENIAL UI controls the look of the chat windows.')
     else
