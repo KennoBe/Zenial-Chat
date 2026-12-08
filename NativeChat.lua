@@ -428,4 +428,5 @@ function N.Initialize()
         frame:SetScript('OnEvent',function()if Z.ready then N.Initialize()end end)
     end
     if not N.InCombat()and FCF_GetChatWindowInfo then N.RefreshAppearance();if Z.NativeChatUnread then Z.NativeChatUnread.Apply()end end
+    if Z.TabGroups then pcall(Z.TabGroups.Apply)end
 end

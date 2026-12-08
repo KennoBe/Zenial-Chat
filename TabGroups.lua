@@ -62,20 +62,59 @@ local function single(id)
     frame:Show();Z.Call(FCF_SetTabPosition,frame,0)
     local tab=tabOf(id);if tab then tab:Show();Z.Call(FCFTab_UpdateColors,tab,true)end
 end
-local function refresh(group)
-    local members=group.members;if type(members)~='table'or #members==0 then return end
-    if not index(members,group.active)then group.active=members[1]end
-    local active=group.active;local frame=frameOf(active);if not frame then return end
-    local bar=_G[frame:GetName()..'Background']
-    for _,id in ipairs(members)do
-        local f=frameOf(id)
-        if f and id~=active then copyLayout(active,id);Z.Call(FCF_RestorePositionAndDimensions,f);hide(id,f)end
+-- The window (or tab) id of a chat window or its tab, else nil.
+local function idOf(object)
+    if type(object)~='table'or not Z.Safe(object)then return nil end
+    local id=Z.Call(object.GetID,object)
+    if type(id)=='number'and(frameOf(id)==object or tabOf(id)==object)then return id end
+end
+local hooked={} -- global function names and tabs that carry their hooks
+-- Hooks react only while the function is on and no own window change is running.
+local function idle()return not G.busy and G.Enabled()end
+local function click(self,button)if button=='LeftButton'and idle()then local id=idOf(self);if id then G.Select(id)end end end
+-- Blizzard fades only the shown window's tab; the other tabs of its group follow it.
+local function fade(self,alpha)
+    if type(alpha)~='number'or not Z.Safe(alpha)or not idle()then return end
+    local id=idOf(self);local group=id and G.GroupOf(id);if not group or group.active~=id then return end
+    guard(function()for _,other in ipairs(group.members)do local t=other~=id and tabOf(other);if t then t:SetAlpha(alpha)end end end)
+end
+local function hookTab(tab)
+    local mark=hooked[tab]
+    if not mark then mark={};hooked[tab]=mark;pcall(tab.HookScript,tab,'OnMouseDown',click);pcall(tab.HookScript,tab,'OnClick',click)end
+    if not mark.alpha and type(hooksecurefunc)=='function'then mark.alpha=true;pcall(hooksecurefunc,tab,'SetAlpha',fade)end
+end
+local function drop(group,id)
+    local at=index(group.members,id);if not at then return end
+    table.remove(group.members,at)
+    if group.active==id then group.active=group.members[at]or group.members[at-1]end
+end
+-- Ends a group; what is left of it becomes windows of their own.
+local function dissolve(group)
+    local s=G.State();local i=s and index(s.list,group);if i then table.remove(s.list,i)end
+    for _,id in ipairs(group.members)do single(id)end
+end
+-- The other members take the saved position and size of the active one.
+local function follow(group)
+    for _,id in ipairs(group.members)do
+        local f=frameOf(id);if f and id~=group.active then copyLayout(group.active,id);Z.Call(FCF_RestorePositionAndDimensions,f)end
     end
+end
+local function refresh(group)
+    local members=group.members;if type(members)~='table'then return end
+    -- A member Blizzard docked or closed, or one no longer allowed, leaves without being touched.
+    for i=#members,1,-1 do if not valid(members[i])then drop(group,members[i])end end
+    if #members<2 then dissolve(group);return end
+    if not index(members,group.active)then group.active=members[1]end
+    local active=group.active;local frame=frameOf(active)
+    local bar=_G[frame:GetName()..'Background']
+    follow(group)
+    for _,id in ipairs(members)do if id~=active then hide(id,frameOf(id))end end
     frame:Show()
     local x=0
     for _,id in ipairs(members)do
         local tab=tabOf(id)
         if tab then
+            hookTab(tab)
             tab:ClearAllPoints();tab:SetPoint('BOTTOMLEFT',bar,'TOPLEFT',x+2,0);tab:Show()
             Z.Call(FCFTab_UpdateColors,tab,id==active);x=x+(tab:GetWidth()or 0)
         end
@@ -83,14 +122,8 @@ local function refresh(group)
 end
 -- Removes `id` from its group; a group left with one member ends and that member is a window of its own.
 local function leave(id)
-    local group,i=G.GroupOf(id);if not group then return nil end
-    local s=G.State();local at=index(group.members,id);table.remove(group.members,at)
-    if #group.members<2 then
-        table.remove(s.list,i);for _,other in ipairs(group.members)do single(other)end
-        return nil
-    end
-    if group.active==id then group.active=group.members[at]or group.members[at-1]end
-    refresh(group);return group
+    local group=G.GroupOf(id);if not group then return end
+    drop(group,id);refresh(group)
 end
 function G.Refresh(group)if type(group)=='table'and G.Enabled()then guard(refresh,group)end end
 function G.Move(id,targetId)
@@ -98,6 +131,7 @@ function G.Move(id,targetId)
     return guard(function()
         local frame=frameOf(id);local old=G.GroupOf(id);local target=G.GroupOf(targetId)
         if old and old==target then return false end
+        for _,f in ipairs({frame,frameOf(targetId)})do if f.minimized then Z.Call(FCF_MaximizeFrame,f)end end
         if frame.isDocked then Z.Call(FCF_UnDockFrame,frame);if frame.isDocked then return false end end
         if old then leave(id)end
         target=G.GroupOf(targetId)
@@ -145,4 +179,39 @@ function G.DissolveAll(forget)
         end
         if forget then s.list={}end
     end)
+end
+local function hookGlobal(name,fn)
+    if hooked[name]or type(hooksecurefunc)~='function'or type(_G[name])~='function'then return end
+    hooked[name]=pcall(hooksecurefunc,name,function(...)if idle()then pcall(fn,...)end end)
+end
+local function refreshOf(object)local id=idOf(object);local group=id and G.GroupOf(id);if group then guard(refresh,group)end end
+-- Installs the Blizzard hooks once and applies the saved groups; safe to call again at any time.
+function G.Apply()
+    -- Blizzard shows every stored-open window and puts its tab back at x=0 on login, /reload and window updates.
+    hookGlobal('FloatingChatFrame_Update',function(id)local group=G.GroupOf(id);if group then guard(refresh,group)end end)
+    hookGlobal('FCF_CheckShowChatFrame',refreshOf)
+    hookGlobal('FCF_SetTabPosition',refreshOf)
+    -- Moving or resizing the shown window moves and resizes the whole group.
+    hookGlobal('FCF_SavePositionAndDimensions',function(frame)
+        local id=idOf(frame);local group=id and G.GroupOf(id)
+        if group and group.active==id then guard(follow,group)end
+    end)
+    -- A closed member leaves. Blizzard stores a window as closed only when it hides; a hidden member is hidden already.
+    hookGlobal('FCF_Close',function(frame,fallback)
+        local id=idOf(fallback or frame);if not id or not G.GroupOf(id)then return end
+        guard(function()Z.Call(SetChatWindowShown,id,false);leave(id)end)
+    end)
+    hookGlobal('FCF_DockFrame',function(frame)local id=idOf(frame);if id and G.GroupOf(id)then guard(leave,id)end end)
+    -- Groups have no minimized state: a member is maximized again at once.
+    hookGlobal('FCF_MinimizeFrame',function(frame)
+        local id=idOf(frame);local group=id and G.GroupOf(id)
+        if group then guard(function()Z.Call(FCF_MaximizeFrame,frame);refresh(group)end)end
+    end)
+    hookGlobal('FCFTab_UpdateColors',function(tab,selected)
+        if not selected then return end
+        local id=idOf(tab);local group=id and G.GroupOf(id)
+        if group and group.active~=id then guard(Z.Call,FCFTab_UpdateColors,tab,false)end
+    end)
+    -- Task 3: the tab menu entries (Menu.ModifyMenu) are installed here, once.
+    G.Load()
 end
