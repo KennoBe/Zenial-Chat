@@ -36,6 +36,7 @@ GarbleMap.lua
 Interpret.lua
 NativeChat.lua
 NativeChatUnread.lua
+TabGroups.lua
 ChatTheme.lua
 Transcript.lua
 UI.lua
