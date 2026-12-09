@@ -152,6 +152,8 @@ local function refresh(group)
     follow(group)
     for _,id in ipairs(members)do if id~=active then hide(id,frameOf(id))end end
     frame:Show()
+    -- The side of the button bar follows the position; a moved-in member still has the side of its old one.
+    Z.Call(FCF_UpdateButtonSide,frame)
     local x=0
     for _,id in ipairs(members)do
         local tab=tabOf(id)
