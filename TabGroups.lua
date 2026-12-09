@@ -171,6 +171,7 @@ local function refresh(group)
         local tab=tabOf(id)
         if tab then
             hookTab(tab,id)
+            Z.Call(PanelTemplates_TabResize,tab,tab.sizePadding) -- width of the name like a Blizzard tab, not the width the dock left on it
             tab:ClearAllPoints();tab:SetPoint('BOTTOMLEFT',bar,'TOPLEFT',x+2,0);tab:Show()
             Z.Call(FCFTab_UpdateColors,tab,id==active);x=x+(tab:GetWidth()or 0)
         end
