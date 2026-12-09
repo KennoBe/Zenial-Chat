@@ -82,10 +82,15 @@ local function unminimize(frame)
     local minFrame=frame.minFrame;if type(minFrame)=='table'then pcall(minFrame.UnlockHighlight,minFrame);pcall(minFrame.Hide,minFrame)end
     frame:Show();local tab=tabOf(frame:GetID());if tab then tab:Show()end
 end
+-- Groups have no minimized state, so their members show no minimize button (Blizzard hides it in the dock alike).
+local function minimizeButton(frame,shown)
+    local bar=frame and frame.buttonFrame;local button=type(bar)=='table'and bar.minimizeButton
+    if type(button)=='table'then pcall(button.SetShown,button,shown)end
+end
 -- A window back on its own: shown, its tab on its own frame and drawn as selected.
 local function single(id)
     local frame=frameOf(id);if not frame or frame.isDocked or not G.Eligible(id)then return end
-    unminimize(frame);frame:Show();Z.Call(FCF_SetTabPosition,frame,0)
+    unminimize(frame);frame:Show();minimizeButton(frame,true);Z.Call(FCF_SetTabPosition,frame,0)
     local tab=tabOf(id);if tab then tab:Show();Z.Call(FCFTab_UpdateColors,tab,true)end
 end
 -- The window (or tab) id of a chat window or its tab, else nil.
@@ -104,12 +109,18 @@ local function fade(group,id,alpha)
     if type(alpha)~='number'or not Z.Safe(alpha)or not idle()then return end
     for _,other in ipairs(group.members)do local t=other~=id and tabOf(other);if t then t:SetAlpha(alpha)end end
 end
+-- Dragging a hidden member's tab moves its hidden window; it is shown first, so the dragged window is visible.
+local function dragStart(id)
+    local group=idle()and cache.byId[id]
+    if group and group.active~=id and frameOf(id)==MOVING_CHATFRAME then G.Select(id)end
+end
 local function hookTab(tab,id)
     local mark=hooked[tab]
     if not mark then
         mark={};hooked[tab]=mark
         pcall(tab.HookScript,tab,'OnClick',function(_,button)if button=='LeftButton'then pcall(click,id)end end)
     end
+    if not mark.drag then mark.drag=pcall(tab.HookScript,tab,'OnDragStart',function()pcall(dragStart,id)end)end
     if not mark.alpha and type(hooksecurefunc)=='function'then
         mark.alpha=true
         pcall(hooksecurefunc,tab,'SetAlpha',function(_,alpha)
@@ -120,6 +131,7 @@ end
 local function drop(group,id)
     local at=index(group.members,id);if not at then return end
     table.remove(group.members,at)
+    local frame=frameOf(id);if frame and not frame.isDocked then minimizeButton(frame,true)end
     if group.active==id then group.active=group.members[at]or group.members[at-1]end
 end
 -- Ends a group; what is left of it becomes windows of their own.
@@ -145,7 +157,7 @@ local function refresh(group)
     -- A member Blizzard docked or closed, or one no longer allowed, leaves without being touched.
     for i=#members,1,-1 do if not valid(members[i])then drop(group,members[i])end end
     if #members<2 then dissolve(group);return end
-    for _,id in ipairs(members)do unminimize(frameOf(id))end -- groups have no minimized state
+    for _,id in ipairs(members)do local f=frameOf(id);unminimize(f);minimizeButton(f,false)end -- no minimized state
     if not index(members,group.active)then group.active=members[1]end
     local active=group.active;local frame=frameOf(active)
     local bar=_G[frame:GetName()..'Background']
@@ -268,6 +280,45 @@ local function hookGlobal(name,fn)
     local function run(...)if idle()then fn(...)end end
     hooked[name]=pcall(hooksecurefunc,name,function(...)pcall(run,...)end)
 end
+-- Drag and drop: a tab dropped on the tab bar of another pulled-out window (or group) moves into it. The bar is
+-- the strip of one tab height above the window's background, where the tabs sit.
+local function overBar(id)
+    local frame=frameOf(id);local bar=frame and _G[frame:GetName()..'Background'];local tab=tabOf(id)
+    if type(bar)~='table'or not tab or not frame:IsShown()then return false end
+    local h,bh=Z.Call(tab.GetHeight,tab),Z.Call(bar.GetHeight,bar)
+    if type(h)~='number'or type(bh)~='number'then return false end
+    return Z.Call(bar.IsMouseOver,bar,h,bh,0,0)==true -- top raised by a tab height, bottom raised to the top
+end
+local function dropTarget(id)
+    local own=G.GroupOf(id)
+    for other=1,maxWindows()do
+        if other~=id and valid(other)then
+            local group=G.GroupOf(other)
+            if(not group or group.active==other and group~=own and not pending(group))and overBar(other)then return other end
+        end
+    end
+end
+-- The insert mark of Blizzard's dock (FCFDock_PlaceInsertHighlight), after the last tab of the target.
+local dropMark
+local function showDrop(target)
+    if not target then if dropMark then dropMark:Hide()end return end
+    local group=G.GroupOf(target);local last=tabOf(group and group.members[#group.members]or target)
+    if not last then return end
+    if not dropMark then
+        dropMark=CreateFrame('Frame',nil,UIParent);dropMark:SetFrameStrata('DIALOG');dropMark:SetSize(32,32)
+        local tex=dropMark:CreateTexture(nil,'ARTWORK');tex:SetAllPoints()
+        tex:SetTexture([[Interface\ChatFrame\UI-ChatFrame-DockHighlight]]);tex:SetBlendMode('ADD')
+    end
+    dropMark:ClearAllPoints();dropMark:SetPoint('BOTTOMLEFT',last,'BOTTOMRIGHT',-15,-4);dropMark:Show()
+end
+-- Every frame of a tab drag (Blizzard's FCFTab_OnUpdate); not over Blizzard's dock, which has its own mark.
+local function dragUpdate(tab)
+    local id=idOf(tab);local frame=id and frameOf(id)
+    if not frame or frame~=MOVING_CHATFRAME or frame.isDocked then return showDrop(nil)end
+    local dock=GENERAL_CHAT_DOCK
+    if type(dock)=='table'and Z.Call(dock.IsMouseOver,dock,10,-10,0,10)==true then return showDrop(nil)end
+    showDrop(dropTarget(id))
+end
 local function refreshOf(object)local id=idOf(object);local group=id and G.GroupOf(id);if group then guard(refresh,group)end end
 -- Installs the Blizzard hooks once and applies the saved groups; safe to call again at any time.
 function G.Apply()
@@ -283,13 +334,19 @@ function G.Apply()
     hookGlobal('FCF_SetWindowName',refreshOf)
     -- Moving or resizing the shown window moves and resizes the whole group.
     hookGlobal('FCF_SavePositionAndDimensions',function(frame)
+        if frame~=nil and frame==MOVING_CHATFRAME then return end -- a drag: its end below decides
         local id=idOf(frame);local group=id and G.GroupOf(id)
         if group and group.active==id then guard(follow,group)end
     end)
-    -- Drag end, after Blizzard has saved the dragged position: a dragged hidden member becomes the shown one and the
-    -- group takes its position; the tabs are laid out again.
+    hookGlobal('FCFTab_OnUpdate',dragUpdate)
+    -- Drag end, after Blizzard has saved the dragged position (or docked the window). Dropped on another window's
+    -- tab bar: the tab moves into it. Else a dragged member becomes the shown one and the group takes its position.
     hookGlobal('FCF_StopDragging',function(frame)
-        local id=idOf(frame);local group=id and G.GroupOf(id);if not group or pending(group)then return end
+        showDrop(nil)
+        local id=idOf(frame);if not id or frame.isDocked then return end
+        local target=dropTarget(id);if target then G.Move(id,target);return end
+        local group=G.GroupOf(id);if not group then return end
+        if pending(group)then if group.active==id then guard(follow,group)end return end
         guard(function()group.active=id;refresh(group)end)
     end)
     -- A closed member leaves. Blizzard stores a window as closed only when it hides; a hidden member is hidden already.
