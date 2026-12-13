@@ -91,10 +91,28 @@ end
 function F.FullTime(at)return F.Stamp('%d.%m.%Y %H:%M:%S',at)end
 -- Labels -------------------------------------------------------------------------------------
 local shortLabels={GUILD={'G','G'},OFFICER={'O','O'},PARTY={'Gr','P'},RAID={'SZ','R'},INSTANCE_CHAT={'I','I'}}
+-- The character a group conversation belongs to when that is not the current one, else nil. Shown in full:
+-- a shortened name could not tell two own characters apart.
+function F.GroupOwner(c)
+    if not c or not(c.kind=='PARTY'or c.kind=='RAID'or c.kind=='INSTANCE_CHAT')then return nil end
+    local a=Z.adapter;local own=a and a.GroupScope and a:GroupScope()
+    if type(c.scope)=='string'and c.scope~=''and own and c.scope~=own then return c.scope end
+end
+-- The full name of a conversation: a group conversation of another character carries that character.
+function F.FullConversationName(c)
+    if not c then return''end
+    local owner=F.GroupOwner(c)
+    return owner and tostring(c.name)..' · '..owner or c.name
+end
+local conversationLabel
 -- What a conversation is called on screen. Its key, target and channel name are never affected.
 function F.ConversationLabel(c)
     if not c then return''end
     if c.alias and c.alias~=''then return c.alias end
+    local text=conversationLabel(c);local owner=F.GroupOwner(c)
+    return owner and text..' · '..owner or text
+end
+function conversationLabel(c)
     if c.kind=='WHISPER'then return F.Name(c.name)end
     if c.kind=='BN_WHISPER'then return c.name end
     if c.kind=='XFACTION'then return Z.L('Gegnerische Fraktion','Opposite faction')end

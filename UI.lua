@@ -500,8 +500,9 @@ local function conversationRow(index)
     row:SetScript('OnEnter',function(self)
         local c=self.conversation
         -- The full identity stays reachable whatever the list shows.
-        if U.metrics.iconOnly then T.Tooltip(self,c.name,(c.unread or 0)..' '..Z.L('ungelesen','unread'))
-        elseif Z.Format.ConversationLabel(c)~=c.name then T.Tooltip(self,c.name,c.target~=c.name and c.target or nil)end
+        local full=Z.Format.FullConversationName(c)
+        if U.metrics.iconOnly then T.Tooltip(self,full,(c.unread or 0)..' '..Z.L('ungelesen','unread'))
+        elseif Z.Format.ConversationLabel(c)~=full then T.Tooltip(self,full,c.target~=c.name and c.target or nil)end
     end)
     row:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
     row:EnableMouseWheel(true);row:SetScript('OnMouseWheel',function(_,delta)U.listScroll=math.max(0,U.listScroll-delta*50);U.RefreshList()end)
@@ -553,6 +554,8 @@ function U.RefreshList()
     if picked~=nil then entries[#entries+1]={pickerEntry=true,picker=picked or nil,y=y,height=30};y=y+30;prior='guild'end
     for _,c in ipairs(list)do
         local include=c.kind~='CHANNEL'or U.query~=''or Z.store.settings.publicChannels and Z.store.settings.enabledChannels[(c.channelName or''):lower()]==true
+        -- Group conversations of other characters stay reachable through the search.
+        if include and U.query==''and Z.store.settings.hideOtherGroups and Z.Format.GroupOwner(c)then include=false end
         if include then
         local group=Z.Store.Group(c.kind)
         if group~=prior and not U.metrics.iconOnly then entries[#entries+1]={header=caption(group),y=y,height=26};y=y+26;prior=group end
@@ -653,7 +656,8 @@ function U.Refresh()
     if not U.frame then return end
     U.dirty=false;U.RefreshList();local c=selected()
     -- The header always names the conversation in full; an own display name comes first.
-    U.channelName:SetText(c and(c.alias and c.alias~=''and c.alias..' ('..c.name..')'or c.name)or Z.L('Deine Gespräche','Your conversations'))
+    local full=c and Z.Format.FullConversationName(c)
+    U.channelName:SetText(c and(c.alias and c.alias~=''and c.alias..' ('..full..')'or full)or Z.L('Deine Gespräche','Your conversations'))
     U.channelDetail:SetText(c and detailText(c)or Z.L('Wähle ein Gespräch oder starte eine Nachricht.','Choose a conversation or start a message.'))
     local state,person=presenceOf(c)
     U.presenceDot:SetShown(person);if person then paintDot(U.presenceDot,state)end

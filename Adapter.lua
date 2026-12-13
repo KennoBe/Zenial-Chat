@@ -14,6 +14,9 @@ local function label(kind,guild)
  return Z.L and Z.L(germanLabels[kind],labels[kind])or labels[kind]
 end
 A.Label=label
+-- Party and instance chat share one conversation per character: the same group as the player sees it.
+local function groupConversationKind(kind)return kind=='INSTANCE_CHAT'and'PARTY'or kind end
+A.GroupConversationKind=groupConversationKind
 local guildKinds={GUILD=true,OFFICER=true}
 -- Officer privileges of a rank (C_GuildInfo.GuildControlGetRankFlags). The Forever guild control has one
 -- officer flag that grants the officer channel; there is no separate listen or speak flag.
@@ -48,7 +51,7 @@ local function changed(reason,key)if Z.Changed then Z.Changed(reason,key)end end
 function A.New(store,api)
  local self=setmetatable({store=store,api=api or _G,me={},attempts={},recoveries={},serial=0,session=tostring(now())..':'..tostring(clock()),access={}},A)
  if Z.Presence then self.presence=Z.Presence.New(self)end
- self:ExpireBackup();self:MigrateGuilds();self:RefreshIdentity();return self
+ self:ExpireBackup();self:MigrateGuilds();self:CombineInstanceChats();self:RefreshIdentity();return self
 end
 function A:Clock()return clock()end
 function A:FullName(name,realm)
@@ -202,7 +205,8 @@ function A:RefreshIdentity()
  local previous=self.groupSignature;self.groupSignature=signature
  local previousConversation=self.groupConversation;self.groupConversation=nil
  if kind then
-  local conv=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})
+  local convKind=groupConversationKind(kind)
+  local conv=self.store:Ensure({kind=convKind,name=label(convKind),scope=self.me.name or self:Scope()})
   self.groupConversation=conv
  end
  if previous and previous~=signature then
@@ -359,13 +363,25 @@ function A:SetGuildView(scope)
  if self.guildView==scope then return end
  self.guildView=scope;self:SanitizeSelection();changed('guildview')
 end
+-- The own character as the scope of its group conversations.
+function A:GroupScope()return self.me and self.me.name or self:Scope()end
+-- Saved instance chat conversations from before 0.11.0 go into the party conversation of the same character.
+function A:CombineInstanceChats()
+ local old={}
+ for key,c in pairs(self.store.conversations)do if type(c)=='table'and c.kind=='INSTANCE_CHAT'then old[#old+1]=key end end
+ for _,key in ipairs(old)do
+  local c=self.store:Get(key)
+  local into=c and self.store:Ensure({kind='PARTY',name=label('PARTY'),scope=c.scope})
+  if into then self.store:Merge(key,into.key)end
+ end
+end
 -- One rule for every view and for sending. Returns listed, writable, reason:
 -- reason 'archive' (another or a former guild, read only), 'permission' (no right to write),
 -- 'officer' (no right to read the officer chat), 'xfaction' (read-only opposite faction).
 function A:Access(c)
  if type(c)~='table'then return false,false end
  if c.kind=='XFACTION'then return true,false,'xfaction'end
- if groups[c.kind]and(c.kind~=self.groupKind or c.scope~=(self.me and self.me.name or self:Scope()))then return true,false,'group'end
+ if groups[c.kind]and(c.kind~=groupConversationKind(self.groupKind)or c.scope~=self:GroupScope())then return true,false,'group'end
  if not guildKinds[c.kind]then return true,true end
  local scope=self:CanonicalScope(c.scope);local view=self:GuildView()
  local listed=view~=nil and scope==view
@@ -600,7 +616,7 @@ function A:Send(c,text,opts)
   if not self.guildScope or c.scope~=self.guildScope then return false,L('Gilde nicht verfügbar.','Guild is unavailable.')end
   fn=p.C_ChatInfo and p.C_ChatInfo.SendChatMessage or p.SendChatMessage
  elseif groups[c.kind]then
-  if c.kind~=self.groupKind or c.scope~=(self.me.name or self:Scope())then return false,L('Diese Gruppe ist nicht verfügbar.','This group is unavailable.')end
+  if c.kind~=groupConversationKind(self.groupKind)or c.scope~=self:GroupScope()then return false,L('Diese Gruppe ist nicht verfügbar.','This group is unavailable.')end
   fn=p.C_ChatInfo and p.C_ChatInfo.SendChatMessage or p.SendChatMessage
  else return false,L('Nicht unterstütztes Gespräch.','Unsupported conversation.')end
  if type(fn)~='function'or((c.kind=='WHISPER'or c.kind=='BN_WHISPER'or c.kind=='CHANNEL')and not target)then return false,L('Empfänger nicht verfügbar.','Recipient is unavailable.')end
@@ -609,7 +625,9 @@ function A:Send(c,text,opts)
   return false,string.format(L('%s ist offline. Noch einmal senden, um es trotzdem zu versuchen.','%s is offline. Send again to try anyway.'),c.alias or c.name or'?'),nil,'offline'
  end
  local a=self:NewAttempt(c,text);local ok,result
- if c.kind=='BN_WHISPER'then ok,result=pcall(fn,target,text)else ok,result=pcall(fn,text,c.kind,nil,target)end
+ -- A group conversation sends to the chat of the group the player is in now (party or instance).
+ local chatType=groups[c.kind]and self.groupKind or c.kind
+ if c.kind=='BN_WHISPER'then ok,result=pcall(fn,target,text)else ok,result=pcall(fn,text,chatType,nil,target)end
  if not ok or result==false then a.state='failed';return false,self:Text(result)or L('Senden fehlgeschlagen.','Send failed.'),a.id end
  return true,nil,a.id
 end
@@ -708,7 +726,8 @@ function A:OnEvent(event,...)
   -- A line of the group kind that a queued roster change is about to establish is taken after reading it now.
   if kind~=self.groupKind and self.identityQueued then self:RefreshIdentity()end
   -- A line of another group kind than the current one is kept in that kind's own conversation, read only.
-  c=self.store:Ensure({kind=kind,name=label(kind),scope=self.me.name or self:Scope()})end
+  local convKind=groupConversationKind(kind)
+  c=self.store:Ensure({kind=convKind,name=label(convKind),scope=self.me.name or self:Scope()})end
  local guid=self:Text(args[12]);local outgoing=inform or guid and guid==self.me.guid or sender==self.me.name
  -- A received officer message proves the right to read; writing still needs the rank flag.
  if kind=='OFFICER'and not outgoing and self.officerHeard~=self.guildScope then self.officerHeard=self.guildScope;self:RefreshAccess()end
