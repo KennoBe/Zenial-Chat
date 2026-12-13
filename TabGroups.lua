@@ -9,7 +9,13 @@ local function maxWindows()
 end
 local function frameOf(id)local f=type(id)=='number'and _G['ChatFrame'..id];return type(f)=='table'and f or nil end
 local function tabOf(id)local t=_G['ChatFrame'..id..'Tab'];return type(t)=='table'and t or nil end
-local function allowed(frame)
+-- Blizzard's whisper windows (one per conversation) have ids after the permanent windows and no saved layout.
+local function temporary(id)return type(id)=='number'and id>maxWindows()end
+local WHISPER={WHISPER=true,BN_WHISPER=true}
+local function whisper(frame)
+    return Z.Safe(frame.isTemporary,frame.inUse,frame.chatType)and frame.isTemporary==true and frame.inUse==true and WHISPER[frame.chatType]==true
+end
+local function allowed(frame,temp)
     if not frame or not Z.Safe(frame)then return false end
     if type(IsBuiltinChatWindow)=='function'then -- main, combat log and voice window
         local ok,builtin=pcall(IsBuiltinChatWindow,frame);if not ok or not Z.Safe(builtin)or builtin then return false end
@@ -17,14 +23,36 @@ local function allowed(frame)
     for _,method in ipairs({'IsForbidden','IsProtected'})do
         if frame[method]then local ok,v=pcall(frame[method],frame);if not ok or not Z.Safe(v)or v~=false then return false end end
     end
+    if temp then return whisper(frame)end
     return Z.Safe(frame.isTemporary,frame.chatTarget)and not frame.isTemporary and not frame.chatTarget
 end
 local function index(items,value)for i,v in ipairs(items)do if v==value then return i end end end
 function G.Eligible(id)
-    if type(id)~='number'or id~=math.floor(id)or id<1 or id>maxWindows()then return false end
+    if type(id)~='number'or id~=math.floor(id)or id<1 then return false end
+    if temporary(id)then return allowed(frameOf(id),true)end
     if type(FCF_IsChatWindowIndexReserved)~='function'or Z.Call(FCF_IsChatWindowIndexReserved,id)~=false then return false end
     if not allowed(frameOf(id))then return false end
     return Z.Call(FCF_IsChatWindowIndexActive,id)and true or false
+end
+-- The permanent window ids, then the whisper windows Blizzard has created so far.
+local function windowIds()
+    local ids={};local n=maxWindows();for id=1,n do ids[id]=id end
+    if type(CHAT_FRAMES)=='table'and Z.Safe(CHAT_FRAMES)then
+        for _,name in ipairs(CHAT_FRAMES)do
+            local f=type(name)=='string'and _G[name];local id=type(f)=='table'and Z.Call(f.GetID,f)
+            if temporary(id)and frameOf(id)==f then ids[#ids+1]=id end
+        end
+    end
+    return ids
+end
+-- The person of a whisper window, stable across sessions: the character name, or the BattleTag of a Battle.net
+-- friend (the account name the game passes changes between sessions). Nil when it cannot be told.
+local function person(frame)
+    if not frame or not whisper(frame)then return nil end
+    local target=frame.chatTarget;if type(target)~='string'or not Z.Safe(target)or target==''then return nil end
+    if frame.chatType=='WHISPER'then return'W:'..target:lower()end
+    local a=Z.adapter;local ok,tag=pcall(function()return a and a:AccountByName(target)end)
+    return ok and type(tag)=='string'and Z.Safe(tag)and tag~=''and'B:'..tag:lower()or nil
 end
 -- A member that may stay in a group: eligible and not in Blizzard's dock.
 local function valid(id)return G.Eligible(id)and not frameOf(id).isDocked end
@@ -66,6 +94,7 @@ local function guard(fn,...)
 end
 local function hide(id,frame)
     if frame:IsShown()then frame:Hide()end
+    if temporary(id)then return end -- a whisper window has no stored state
     -- Blizzard's OnHide stores the window as closed; written back only then (7th return: stored shown state).
     local ok,_,_,_,_,_,_,stored=pcall(FCF_GetChatWindowInfo,id)
     if not(ok and Z.Safe(stored)and stored)then Z.Call(SetChatWindowShown,id,true)end
@@ -75,6 +104,32 @@ local function copyLayout(from,to)
     if point then Z.Call(SetChatWindowSavedPosition,to,point,x,y)end
     if w and h then Z.Call(SetChatWindowSavedDimensions,to,w,h)end
 end
+-- Window `to` takes the place and size of window `from`. Between permanent windows through the saved layout; a
+-- whisper window has none, so with one of them the frame is placed directly and a permanent `to` saves the result.
+local function place(from,to)
+    local src,dst=frameOf(from),frameOf(to);if not src or not dst then return end
+    if not temporary(from)and not temporary(to)then copyLayout(from,to);Z.Call(FCF_RestorePositionAndDimensions,dst);return end
+    local l,b,w,h=Z.Call(src.GetRect,src)
+    if type(l)~='number'or type(b)~='number'or type(w)~='number'or type(h)~='number'then return end
+    dst:ClearAllPoints();dst:SetPoint('BOTTOMLEFT',UIParent,'BOTTOMLEFT',l,b);dst:SetSize(w,h)
+    if not temporary(to)then Z.Call(FCF_SavePositionAndDimensions,dst)end
+end
+-- The people whose whisper windows a group takes back (group.people, saved). `who` holds the person of each whisper
+-- member for this session, so the person is still known after Blizzard has reused the window for someone else.
+local who={}
+local function remember(group,id)
+    local key=person(frameOf(id));if not key then return end
+    if type(group.people)~='table'then group.people={}end
+    group.people[key]=true;who[id]=key
+end
+local function forget(id)
+    local key=who[id];who[id]=nil;local s=cache.state
+    if not key or type(s)~='table'or type(s.list)~='table'then return end
+    for _,group in ipairs(s.list)do if type(group)=='table'and type(group.people)=='table'then group.people[key]=nil end end
+end
+local function remembers(group)return type(group.people)=='table'and next(group.people)~=nil end
+-- A group lasts while it has two windows, or one and people to take back.
+local function lasts(group,n)return n>=2 or n==1 and remembers(group)end
 -- Undoes a minimize the way FCF_MaximizeFrame does, without its edit box call (that would run from addon code).
 local function unminimize(frame)
     if not frame.minimized then return end
@@ -132,6 +187,7 @@ local function drop(group,id)
     local at=index(group.members,id);if not at then return end
     table.remove(group.members,at)
     local frame=frameOf(id);if frame and not frame.isDocked then minimizeButton(frame,true)end
+    if not frame or not whisper(frame)then who[id]=nil end -- a closed whisper window: its person stays remembered
     if group.active==id then group.active=group.members[at]or group.members[at-1]end
 end
 -- Ends a group; what is left of it becomes windows of their own.
@@ -139,24 +195,23 @@ local function dissolve(group)
     local s=G.State();local i=s and index(s.list,group);if i then table.remove(s.list,i)end
     for _,id in ipairs(group.members)do single(id)end
 end
--- The other members take the saved position and size of the active one.
+-- The other members take the position and size of the active one.
 local function follow(group)
-    for _,id in ipairs(group.members)do
-        local f=frameOf(id);if f and id~=group.active then copyLayout(group.active,id);Z.Call(FCF_RestorePositionAndDimensions,f)end
-    end
+    for _,id in ipairs(group.members)do if id~=group.active then place(group.active,id)end end
 end
 local updating -- the window Blizzard has just updated; its isInitialized is set right after the hook
 -- Blizzard has not yet applied its stored data to a member (first update after login, or a reset): its window may
 -- look closed though it is open. Such a group is neither shortened nor applied until every member is initialized.
+-- Whisper windows have no stored data and are never initialized this way.
 local function pending(group)
-    for _,id in ipairs(group.members)do local f=frameOf(id);if f and f.isInitialized~=1 and id~=updating then return true end end
+    for _,id in ipairs(group.members)do local f=frameOf(id);if f and not temporary(id)and f.isInitialized~=1 and id~=updating then return true end end
     return false
 end
 local function refresh(group)
     local members=group.members;if type(members)~='table'or pending(group)then return end
     -- A member Blizzard docked or closed, or one no longer allowed, leaves without being touched.
     for i=#members,1,-1 do if not valid(members[i])then drop(group,members[i])end end
-    if #members<2 then dissolve(group);return end
+    if not lasts(group,#members)then dissolve(group);return end
     for _,id in ipairs(members)do local f=frameOf(id);unminimize(f);minimizeButton(f,false)end -- no minimized state
     if not index(members,group.active)then group.active=members[1]end
     local active=group.active;local frame=frameOf(active)
@@ -183,7 +238,13 @@ local function leave(id)
     drop(group,id);refresh(group)
 end
 function G.Refresh(group)if type(group)=='table'and G.Enabled()then guard(refresh,group)end end
-function G.Move(id,targetId)
+local function addPeople(group,people)
+    if type(people)~='table'then return end
+    for key in pairs(people)do if type(group.people)~='table'then group.people={}end;group.people[key]=true end
+end
+-- Moves `id` into the window or group of `targetId`. The moved tab is shown, unless `keep` keeps the shown one.
+-- A whisper window's person moves along; the last window of a group takes the group's people with it.
+function G.Move(id,targetId,keep)
     if not G.Enabled()or id==targetId or not G.Eligible(id)or not valid(targetId)then return false end
     return guard(function()
         local frame=frameOf(id);local old=G.GroupOf(id);local target=G.GroupOf(targetId)
@@ -191,10 +252,33 @@ function G.Move(id,targetId)
         if pending({members={id,targetId}})or old and pending(old)or target and pending(target)then return false end
         unminimize(frame);unminimize(frameOf(targetId))
         if frame.isDocked then Z.Call(FCF_UnDockFrame,frame);if frame.isDocked then return false end end
-        if old then leave(id)end
+        local carry
+        if old then
+            local key=who[id];if key and type(old.people)=='table'then old.people[key]=nil end
+            if #old.members==1 then carry=old.people;old.people=nil end
+            leave(id)
+        end
         target=G.GroupOf(targetId)
         if not target then target={members={targetId},active=targetId};table.insert(G.State().list,target)end
-        copyLayout(target.active,id);Z.Call(FCF_RestorePositionAndDimensions,frame);table.insert(target.members,id);target.active=id
+        place(target.active,id);table.insert(target.members,id)
+        if not(keep and index(target.members,target.active))then target.active=id end
+        addPeople(target,carry);if temporary(id)then remember(target,id)end
+        refresh(target);return true
+    end)==true
+end
+-- Moves every tab of `id`'s group into the window or group of `targetId`; the shown tab stays shown.
+function G.MoveGroup(id,targetId)
+    if not G.Enabled()or not valid(targetId)then return false end
+    local old=G.GroupOf(id);if not old or index(old.members,targetId)then return false end
+    return guard(function()
+        local target=G.GroupOf(targetId)
+        if pending(old)or pending({members={targetId}})or target and pending(target)then return false end
+        local s=G.State();local at=index(s.list,old);if at then table.remove(s.list,at)end
+        if not target then target={members={targetId},active=targetId};table.insert(s.list,target)end
+        unminimize(frameOf(targetId))
+        for _,m in ipairs(old.members)do if valid(m)then place(target.active,m);table.insert(target.members,m)end end
+        if index(target.members,old.active)then target.active=old.active end
+        addPeople(target,old.people)
         refresh(target);return true
     end)==true
 end
@@ -202,10 +286,10 @@ function G.Detach(id)
     if not G.Enabled()then return false end
     return guard(function()
         local group=G.GroupOf(id);local frame=frameOf(id);if not group or not frame or pending(group)then return false end
-        leave(id);single(id)
+        forget(id);leave(id);single(id)
         local anchor=frameOf(group.active) -- the member shown after leaving (or the last one, a window of its own)
         if anchor then frame:ClearAllPoints();frame:SetPoint('TOPLEFT',anchor,'TOPLEFT',30,-30)end
-        Z.Call(FCF_SavePositionAndDimensions,frame);Z.Call(FCF_RestorePositionAndDimensions,frame)
+        if not temporary(id)then Z.Call(FCF_SavePositionAndDimensions,frame);Z.Call(FCF_RestorePositionAndDimensions,frame)end
         return true
     end)==true
 end
@@ -221,9 +305,13 @@ function G.Load()
             if type(group)=='table'and type(group.members)=='table'and Z.Safe(group.members)and pending(group)then
                 kept[#kept+1]=group -- kept as saved; applied once Blizzard has initialized every member
             elseif type(group)=='table'and type(group.members)=='table'and Z.Safe(group.members)then
-                local members={}
+                local members,people={},nil
                 for _,id in ipairs(group.members)do if not seen[id]and valid(id)then seen[id]=true;members[#members+1]=id end end
-                if #members>=2 then group.members=members;group.active=index(members,group.active)and group.active or members[1];kept[#kept+1]=group
+                if type(group.people)=='table'and Z.Safe(group.people)then
+                    for key,on in pairs(group.people)do if type(key)=='string'and on==true then people=people or{};people[key]=true end end
+                end
+                group.people=people
+                if lasts(group,#members)then group.members=members;group.active=index(members,group.active)and group.active or members[1];kept[#kept+1]=group
                 else for _,id in ipairs(members)do single(id)end end
             end
         end
@@ -231,20 +319,20 @@ function G.Load()
         for _,group in ipairs(kept)do refresh(group)end
     end)
 end
-function G.DissolveAll(forget)
+function G.DissolveAll(clear)
     local s=G.State();if not s then return end
     guard(function()
         for _,group in ipairs(s.list)do
             if type(group)=='table'and type(group.members)=='table'then for _,id in ipairs(group.members)do single(id)end end
         end
-        if forget then s.list={}end
+        if clear then s.list={}end
     end)
 end
 -- The windows `id` can be moved into: other pulled-out single windows and, once each, other groups (by active member).
 function G.MenuTargets(id)
     local targets,seen={},{};local own=G.GroupOf(id)
     if not G.Eligible(id)or own and pending(own)then return targets end
-    for other=1,maxWindows()do
+    for _,other in ipairs(windowIds())do
         if other~=id and valid(other)then
             local group=G.GroupOf(other)
             if not group then targets[#targets+1]={id=other}
@@ -274,6 +362,12 @@ local function addMenu(owner,root)
         local targetId=target.id
         root:CreateButton(string.format(Z.L('In Fenster „%s“ verschieben','Move to window "%s"'),target.name),function()G.Move(id,targetId)end)
     end
+    if group and #group.members>=2 then
+        for _,target in ipairs(targets)do
+            local targetId=target.id
+            root:CreateButton(string.format(Z.L('Gruppe in Fenster „%s“ verschieben','Move group to window "%s"'),target.name),function()G.MoveGroup(id,targetId)end)
+        end
+    end
     if group then root:CreateButton(Z.L('Eigenes Fenster','Own window'),function()G.Detach(id)end)end
 end
 local function hookGlobal(name,fn)
@@ -292,7 +386,7 @@ local function overBar(id)
 end
 local function dropTarget(id)
     local own=G.GroupOf(id)
-    for other=1,maxWindows()do
+    for _,other in ipairs(windowIds())do
         if other~=id and valid(other)then
             local group=G.GroupOf(other)
             if(not group or group.active==other and group~=own and not pending(group))and overBar(other)then return other end
@@ -319,6 +413,24 @@ local function dragUpdate(tab)
     local dock=GENERAL_CHAT_DOCK
     if type(dock)=='table'and Z.Call(dock.IsMouseOver,dock,10,-10,0,10)==true then return showDrop(nil)end
     showDrop(dropTarget(id))
+end
+-- The docked whisper window of chatType/chatTarget moves into the group that remembers its person. It is shown
+-- there when Blizzard selected it in the dock (a whisper the player started), else the group keeps its tab.
+local function comeBack(chatType,chatTarget)
+    local s=cache.state;if not idle()or not Z.Safe(chatType,chatTarget)or type(s)~='table'then return end
+    for _,id in ipairs(windowIds())do
+        local f=temporary(id)and frameOf(id)
+        if f and whisper(f)and f.chatType==chatType and f.chatTarget==chatTarget and f.isDocked then
+            local key=person(f);if not key then return end
+            for _,group in ipairs(s.list)do
+                if type(group)=='table'and type(group.people)=='table'and group.people[key]and type(group.members)=='table'then
+                    local selected=Z.Call(FCFDock_GetSelectedWindow,GENERAL_CHAT_DOCK)==f
+                    G.Move(id,group.active,not selected);return
+                end
+            end
+            return
+        end
+    end
 end
 local function refreshOf(object)local id=idOf(object);local group=id and G.GroupOf(id);if group then guard(refresh,group)end end
 -- Installs the Blizzard hooks once and applies the saved groups; safe to call again at any time.
@@ -352,12 +464,22 @@ function G.Apply()
     end)
     -- A closed member leaves. Blizzard stores a window as closed only when it hides; a hidden member is hidden already.
     -- Before its first update Blizzard may close a window it only believes closed: such a group is left alone.
+    -- A closed whisper window leaves too; its person stays remembered, and Blizzard may reuse the window for another.
     hookGlobal('FCF_Close',function(frame,fallback)
-        local id=idOf(fallback or frame);local group=id and G.GroupOf(id);if not group or pending(group)then return end
-        guard(function()Z.Call(SetChatWindowShown,id,false);leave(id)end)
+        local id=idOf(fallback or frame);if id then who[id]=nil end
+        local group=id and G.GroupOf(id);if not group or pending(group)then return end
+        guard(function()if not temporary(id)then Z.Call(SetChatWindowShown,id,false)end;leave(id)end)
     end)
+    -- A whisper tab put into Blizzard's dock is no longer taken back.
     hookGlobal('FCF_DockFrame',function(frame)
-        local id=idOf(frame);local group=id and G.GroupOf(id);if group and not pending(group)then guard(leave,id)end
+        local id=idOf(frame);if id and who[id]then guard(forget,id)end
+        local group=id and G.GroupOf(id);if group and not pending(group)then guard(leave,id)end
+    end)
+    -- A new whisper window of a remembered person goes back into its group, one frame later: Blizzard still uses
+    -- the window as docked right after opening it (it may select it in the dock).
+    hookGlobal('FCF_OpenTemporaryWindow',function(chatType,chatTarget)
+        local function run()pcall(comeBack,chatType,chatTarget)end
+        if type(C_Timer)=='table'and type(C_Timer.After)=='function'then C_Timer.After(0,run)else run()end
     end)
     -- Groups have no minimized state: a member is restored at once.
     hookGlobal('FCF_MinimizeFrame',function(frame)
