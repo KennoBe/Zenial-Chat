@@ -265,6 +265,7 @@ function U.Select(key,messageId,terms)
     -- An officer chat without the right to read is never opened (a bookmark, a search hit). Returns false.
     local listed,_,why=access(c)
     if why=='officer'then U.Notice(Z.L('Kein Zugriff auf den Offizier-Chat.','No access to the officer chat.'));return false end
+    if U.unreadOnly and key~=U.unreadKept then U.unreadKept=(tonumber(c.unread)or 0)>0 and key or nil end
     local old=selected()
     if old and U.loadedKey==old.key then Z.store:SetDraft(old.key,U.historyPos and U.historyDraft or U.input:GetText())end
     -- A guild chat opened from outside the list (notice, bookmark) brings its guild into view, so that the
@@ -611,20 +612,45 @@ local function guildPicker()
     for _,entry in ipairs(list)do if entry.scope==view then return entry end end
     return false -- choice exists, nothing chosen (no guild)
 end
+-- A conversation the list shows at all. Group conversations of other characters stay reachable through the search.
+local function inList(c)
+    if c.kind=='CHANNEL'and U.query==''and not(Z.store.settings.publicChannels and Z.store.settings.enabledChannels[(c.channelName or''):lower()]==true)then return false end
+    return not(U.query==''and Z.store.settings.hideOtherGroups and Z.Format.GroupOwner(c))
+end
+-- New messages as the row badge shows them: archived guild chats do not count.
+local function hasUnread(c)
+    if(tonumber(c.unread)or 0)<=0 then return false end
+    local _,_,why=access(c);return why~='archive'
+end
+-- The button above the list: only conversations with unread messages (until the next click, not saved).
+function U.SetUnreadOnly(on)
+    U.unreadOnly=on==true;U.unreadKept=nil;U.listScroll=0;U.RefreshList()
+end
+local function refreshUnreadButton(list)
+    local count=0
+    for _,c in ipairs(list)do if inList(c)and hasUnread(c)then count=count+1 end end
+    local text=Z.L('Ungelesen','Unread')
+    U.unreadButton.label:SetText(U.metrics.iconOnly and tostring(count)or count>0 and text..' ('..count..')'or text)
+    Z.ChatTheme.SetActive(U.unreadButton,U.unreadOnly==true)
+end
 function U.RefreshList()
     local run=U.query~=''and U.sidebarSearch or nil
     local T=Z.ChatTheme;local list=Z.store:List(U.query or'',run and run.hits or nil,U.ListFilter);local width=U.metrics.sidebarWidth-16
     local compact=Z.store.settings.sidebarCompact and not U.metrics.iconOnly;local showPreview=U.metrics.showPreview and not compact
     local height=U.listViewport:GetHeight();local entries={};local y=0;local prior
     if run and not run.empty and(run.count>0 or not run.done)then entries[1]={summary=true,y=0,height=34};y=34 end
+    -- The unread count always looks at all conversations, also while a search narrows the list.
+    refreshUnreadButton(U.query==''and list or Z.store:List('',nil,U.ListFilter))
     -- The guild group comes first in the list; the picker takes the place of its caption.
-    local picked=guildPicker()
+    local picked;if not U.unreadOnly then picked=guildPicker()end
+    local listed=0
     if picked~=nil then entries[#entries+1]={pickerEntry=true,picker=picked or nil,y=y,height=30};y=y+30;prior='guild'end
     for _,c in ipairs(list)do
-        local include=c.kind~='CHANNEL'or U.query~=''or Z.store.settings.publicChannels and Z.store.settings.enabledChannels[(c.channelName or''):lower()]==true
-        -- Group conversations of other characters stay reachable through the search.
-        if include and U.query==''and Z.store.settings.hideOtherGroups and Z.Format.GroupOwner(c)then include=false end
+        local include=inList(c)
+        -- A conversation opened from the unread list is read at once; it stays until another one is opened.
+        if include and U.unreadOnly and c.key~=U.unreadKept then include=hasUnread(c)end
         if include then
+        listed=listed+1
         local group=Z.Store.Group(c.kind)
         if group~=prior and not U.metrics.iconOnly then entries[#entries+1]={header=caption(group),y=y,height=26};y=y+26;prior=group end
         local rowHeight=compact and 34 or showPreview and 64 or U.metrics.iconOnly and 54 or 50
@@ -685,7 +711,9 @@ function U.RefreshList()
     for i=rows+1,#U.rows do U.rows[i]:Hide()end;for i=headers+1,#U.headers do U.headers[i]:Hide()end
     if U.searchSummary and not summaryShown then U.searchSummary:Hide()end
     if U.guildPicker and not pickerShown then U.guildPicker:Hide()end
-    U.listEmpty:SetShown(#list==0 and not U.metrics.iconOnly and not pickerShown)
+    if U.unreadOnly then U.listEmpty:SetText(Z.L('Keine ungelesenen Nachrichten.','No unread messages.'))
+    else U.listEmpty:SetText(Z.L('Noch keine Gespräche.\n\nStarte über ••• eine Nachricht.','No conversations yet.\n\nStart a message with •••.'))end
+    U.listEmpty:SetShown((U.unreadOnly and listed==0 or#list==0)and not U.metrics.iconOnly and not pickerShown)
 end
 local statusWords={online={'Online','Online'},offline={'Offline','Offline'}}
 -- Header line under the name: online status for direct messages, archive or read-only state for guild chats.
@@ -827,7 +855,8 @@ function U.Layout()
     U.searchHint:SetShown(not U.search:HasFocus()and U.search:GetText()==''and not U.metrics.iconOnly)
     U.searchIcon:SetShown(U.metrics.iconOnly);U.search:SetShown(not U.metrics.iconOnly)
     T.Place(U.searchIcon,8,8,sw-20,32,U.listPanel)
-    T.Place(U.listViewport,6,48,sw-14,h-106,U.listPanel);U.listCanvas:SetSize(sw-14,h-106)
+    T.Place(U.unreadButton,6,44,sw-14,24,U.listPanel)
+    T.Place(U.listViewport,6,74,sw-14,h-132,U.listPanel);U.listCanvas:SetSize(sw-14,h-132)
     T.Place(U.listEmpty,10,14,math.max(20,sw-36),80,U.listCanvas)
     T.Place(U.chatPanel,sw+7,43,content,h-50,U.frame)
     T.Place(U.channelIcon,14,10,40,40,U.chatPanel);T.Place(U.channelName,66,9,content-114,26,U.chatPanel)
@@ -896,6 +925,8 @@ function U.Build()
         U.copy.edit:SetScript('OnEnterPressed',function(self)self:ClearFocus();U.copy:Hide()end)
     end);U.searchIcon.tip=Z.L('Gespräche und Nachrichten suchen','Search conversations and messages')
     T.Glyph(U.searchIcon,'search',20)
+    U.unreadButton=T.Button(U.listPanel,'',function()U.SetUnreadOnly(not U.unreadOnly)end);U.unreadButton.label:SetJustifyH('CENTER')
+    U.unreadButton.tip=Z.L('Nur Gespräche mit ungelesenen Nachrichten zeigen','Show only conversations with unread messages')
     U.listViewport=CreateFrame('ScrollFrame',nil,U.listPanel);U.listViewport:SetClipsChildren(true)
     U.listCanvas=CreateFrame('Frame',nil,U.listViewport);U.listViewport:SetScrollChild(U.listCanvas)
     U.listViewport:EnableMouseWheel(true);U.listViewport:SetScript('OnMouseWheel',function(_,delta)U.listScroll=math.max(0,U.listScroll-delta*50);U.RefreshList()end)
