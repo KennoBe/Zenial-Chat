@@ -285,6 +285,11 @@ local function handleLink(self,link,text,button)
         if self.message and IsShiftKeyDown and IsShiftKeyDown()then Z.UI.QuoteMessage(self.message,'time')end
         return
     end
+    -- Right click on a name: own menu, since the Blizzard one is protected. Shift-click (insert/who) and the
+    -- left click keep going to the game.
+    if button=='RightButton'and(link:match('^player:')or link:match('^BNplayer:'))and Z.Call(IsModifiedClick,'CHATLINK')~=true then
+        if Z.UI.LinkMenu(link)then return end
+    end
     Z.Call(SetItemRef,link,text,button or'LeftButton',DEFAULT_CHAT_FRAME)
 end
 local function timeLink(label)return'|Hzchattime:0|h'..label..'|h'end

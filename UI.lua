@@ -331,6 +331,8 @@ function U.ShowMenu(anchor,items,atCursor)
             b.label:ClearAllPoints();b.label:SetPoint('TOPLEFT',b,'TOPLEFT',10,-3);b.label:SetPoint('BOTTOMRIGHT',b,'BOTTOMRIGHT',-8,3);b.label:SetJustifyH('LEFT')
         end
         b.label:SetText(item.text);b:SetScript('OnClick',function()menu:Hide();item.run()end);T.Place(b,6,6+(i-1)*30,238,28,menu);b:Show()
+        -- A header line shows text only and takes no clicks.
+        if item.header or b.headerSet then b:EnableMouse(not item.header);b.headerSet=item.header or nil end
     end
     for i=#items+1,#menu.buttons do menu.buttons[i]:Hide()end;menu:Show()
 end
@@ -469,6 +471,80 @@ function U.MessageMenu(anchor,msg)
     end
     U.ShowMenu(anchor,items,true)
 end
+-- The Blizzard player menu is protected: its "copy name" entry is blocked for addons. A right click on a
+-- player name opens this menu instead. link is a player: or BNplayer: link; conv is the whisper conversation
+-- of a list row, when the click came from there. Returns false for anything that is not such a link.
+local function baseName(name)return(tostring(name):lower():match('^[^%- ]+')or'')end
+local function isOwnName(name)
+    local me=Z.adapter and Z.adapter.me and Z.adapter.me.name
+    if type(me)~='string'or me==''then return false end
+    local a,b=tostring(name):lower(),me:lower()
+    if a==b then return true end
+    return not a:find('[%- ]')and baseName(a)==baseName(b)
+end
+local function bnConversation(account,conv)
+    if conv and conv.kind=='BN_WHISPER'then return conv end
+    local current=selected()
+    local function matches(c)
+        if not c or c.kind~='BN_WHISPER'or type(c.target)~='string'or not Z.adapter then return false end
+        local id=Z.adapter:ResolveAccount(c.target)
+        return id~=nil and tostring(id)==tostring(account)
+    end
+    if matches(current)then return current end
+    for _,c in pairs(Z.store.conversations)do if matches(c)then return c end end
+end
+function U.LinkMenu(link,conv)
+    if not Z.Safe(link)or type(link)~='string'then return false end
+    local kind,rest=link:match('^(%a+):(.*)$')
+    local bn=kind=='BNplayer'
+    if kind~='player'and not bn then return false end
+    local name,account=rest:match('^([^:]+):?([^:]*)')
+    name=name and Z.Plain(name)or''
+    if name==''then return false end
+    local items={{text='|cffffd100'..name..'|r',header=true,run=function()end}}
+    local function add(label,run)items[#items+1]={text=label,run=run}end
+    local own=bn and Z.Call(BNIsSelf,tonumber(account))==true or not bn and isOwnName(name)
+    local function copy()U.ShowCopy(name,Z.L('Name kopieren · Strg+C','Copy name · Ctrl+C'))end
+    if own then
+        add(Z.L('Name kopieren','Copy name'),copy)
+    elseif bn then
+        local target=bnConversation(account,conv)
+        if target then add(Z.L('Flüstern','Whisper'),function()U.Select(target.key);U.input:SetFocus()end)end
+        add(Z.L('Name kopieren','Copy name'),copy)
+    else
+        add(Z.L('Flüstern','Whisper'),function()
+            if conv and conv.kind=='WHISPER'then U.Select(conv.key);U.input:SetFocus()else U.OpenWhisper(name)end
+        end)
+        local invite=C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
+        if type(invite)=='function'then add(Z.L('In Gruppe einladen','Invite to group'),function()Z.Call(invite,name)end)end
+        add(Z.L('Name kopieren','Copy name'),copy)
+        local friends=C_FriendList
+        if friends then
+            local legacy=type(friends.IsLegacyFriendSystemEnabled)~='function'or Z.Call(friends.IsLegacyFriendSystemEnabled)~=false
+            local known=type(friends.GetFriendInfo)=='function'and Z.Call(friends.GetFriendInfo,name)~=nil
+            if legacy and not known and type(friends.AddFriend)=='function'then
+                add(Z.L('Freund hinzufügen','Add friend'),function()Z.Call(friends.AddFriend,name)end)
+            end
+            local ignored=type(friends.IsIgnored)=='function'and Z.Call(friends.IsIgnored,name)==true
+            local add_,del_,toggle=friends.AddIgnore,friends.DelIgnore,friends.AddOrDelIgnore
+            if ignored and type(del_)=='function'or not ignored and type(add_)=='function'or type(toggle)=='function'then
+                add(ignored and Z.L('Nicht mehr ignorieren','Stop ignoring')or Z.L('Ignorieren','Ignore'),function()
+                    local fn=ignored and del_ or add_
+                    if type(fn)~='function'then fn=toggle end
+                    Z.Call(fn,name)
+                end)
+            end
+        end
+        -- Only offered while ZENIAL Community is loaded and exposes its rating card.
+        local ok,prompt=pcall(function()local community=_G.ZenialCommunity;return type(community)=='table'and community.RatingPrompt or nil end)
+        if ok and type(prompt)=='table'and type(prompt.MenuPlayer)=='function'and type(prompt.OpenFor)=='function'then
+            local okMember,member=pcall(prompt.MenuPlayer,{name=name})
+            if okMember and member then add(Z.L('Spieler bewerten','Rate player'),function()pcall(prompt.OpenFor,member)end)end
+        end
+    end
+    U.ShowMenu(nil,items,true)
+    return true
+end
 local function conversationRow(index)
     if U.rows[index]then return U.rows[index]end
     local T=Z.ChatTheme;local row=CreateFrame('Button',nil,U.listCanvas,'BackdropTemplate');T.Panel(row,'sidebar','line')
@@ -483,12 +559,9 @@ local function conversationRow(index)
     row:SetScript('OnClick',function(self,button)
         if button=='RightButton'then
             local c=self.conversation
-            local text,link
-            if c.kind=='WHISPER'or c.kind=='BN_WHISPER'then text,link=Z.PlayerLink(c,nil,c.name)end
-            if link and type(SetItemRef)=='function'then
-                if U.menu then U.menu:Hide()end
-                Z.Call(SetItemRef,link,text,button,DEFAULT_CHAT_FRAME)
-            else U.ConversationMenu(self,c)end
+            local _,link
+            if c.kind=='WHISPER'or c.kind=='BN_WHISPER'then _,link=Z.PlayerLink(c,nil,c.name)end
+            if not(link and U.LinkMenu(link,c))then U.ConversationMenu(self,c)end
         else
             -- From the running search: the newest hit, with the search terms marked.
             local run=U.query~=''and U.sidebarSearch or nil
