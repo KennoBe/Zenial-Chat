@@ -348,7 +348,7 @@ function N.OnRecovery(key)
     for id,sent in pairs(N.sent)do
         if sent.key==key and Z.adapter:AttemptState(id)=='failed'then
             local reason,restored
-            for _,r in ipairs(Z.adapter:Recoveries(key))do if r.id==id and not r.unconfirmed then reason=r.error;restored=r.restored end end
+            for _,r in ipairs(Z.adapter:Recoveries(key))do if r.id==id then reason=r.error;restored=r.restored end end
             local c=Z.store:Get(key)
             if reason and c then
                 local f=N.frame or buildFrame()
@@ -368,6 +368,7 @@ end
 function N.CheckAttempt(id)
     local sent=N.sent[id];N.sent[id]=nil
     if not sent or not Z.adapter or not Z.store or Z.adapter:AttemptState(id)~='pending'then return end
+    Z.adapter:ShowUnconfirmed()
     local c=Z.store:Get(sent.key);if not c then return end
     local f=N.frame or buildFrame();local message=Z.L('Zustellung unbestätigt.','Delivery unconfirmed.')
     if N.Busy()and f.key~=sent.key then enqueue(c,message);return end

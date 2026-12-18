@@ -798,6 +798,7 @@ function U.UpdateFade(elapsed)
     U.fadeValue=current;f:SetAlpha(current)
 end
 function U.RefreshRecovery()
+    Z.adapter:ShowUnconfirmed()
     local c=selected();local all=c and Z.adapter:Recoveries(c.key)or{};local recoveries={}
     for _,r in ipairs(all)do
         -- A known reason is said once in plain words; a text already back in the input needs no button.
@@ -808,8 +809,7 @@ function U.RefreshRecovery()
     end
     U.recoveryAttempt=recoveries[1]
     local label=Z.L('Fehlgeschlagenen Text wiederherstellen','Restore failed message')
-    if U.recoveryAttempt and U.recoveryAttempt.unconfirmed then label=Z.L('Zustellung unbestätigt · Text anzeigen','Delivery unconfirmed · View text')
-    elseif U.recoveryAttempt and U.recoveryAttempt.code then label=Z.L('Nicht gesendet · Text wiederherstellen','Not sent · Restore text')end
+    if U.recoveryAttempt and U.recoveryAttempt.code then label=Z.L('Nicht gesendet · Text wiederherstellen','Not sent · Restore text')end
     U.recovery.label:SetText(label)
     U.recovery:SetShown(#recoveries>0 and not U.settingsPanel:IsShown())
 end

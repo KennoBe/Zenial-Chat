@@ -33,10 +33,11 @@ local function rowHeight(info,s)
     if info.context then return info.dateHeight+34 end
     if s.layoutStyle=='classic'then return info.dateHeight+info.bodyHeight+3 end
     if s.layoutStyle=='compact'then return info.dateHeight+(info.grouped and 1 or 16)+info.bodyHeight+10+3 end
-    return info.dateHeight+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and 6 or 14)
+    return info.dateHeight+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and not info.msg.unconfirmed and 6 or 14)
 end
 local function groupedWith(previous,msg,s,conv)
     if conv and conv.kind=='XFACTION'then return false end
+    if msg.unconfirmed then return false end -- its mark stands in the line a grouped message leaves out
     if not s.groupMessages or s.layoutStyle=='classic'or not previous or previous.context or msg.context then return false end
     local last=previous.msg
     return last.sender==msg.sender and(last.outgoing==true)==(msg.outgoing==true)and(tonumber(msg.at)or 0)-(tonumber(last.at)or 0)<=GROUP_SECONDS
@@ -379,13 +380,17 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     local plainName=Z.Format.SenderLabel(conv,msg)
     if msg.raidWarning then plainName=plainName..' · '..Z.L('Schlachtzugswarnung','Raid warning')end
     local stampText=Z.Format.Time(msg.at)..(msg.edited and' · '..Z.L('bearbeitet','edited')or'')
+    if msg.unconfirmed then
+        local mark=Z.L('nicht bestätigt','not confirmed')
+        stampText=s.timeFormat~='off'and stampText..' · '..mark or mark
+    end
     T.MessageFont(row.body,s.fontSize,false,msg.deleted and'muted'or msg.raidWarning and'goldBright'or'text')
     local bodyText=text
     if classic then
         local nameColor=T.NameHex(s.classColors and class or nil)
         local who=Z.PlayerLink(conv,msg,'|cff'..nameColor..plainName..'|r')
         local icon=s.senderIcon~='none'and not own and T.InlineIcon(s,class,Z.store:Person(msg.sender),math.max(12,s.fontSize))or''
-        local prefix=s.timeFormat~='off'and timeLink('|cffa79c84'..stampText..'|r')..' 'or''
+        local prefix=(s.timeFormat~='off'or msg.unconfirmed)and timeLink('|cffa79c84'..stampText..'|r')..' 'or''
         bodyText=prefix..icon..(icon~=''and' 'or'')..xfIcon(msg)..who..': '..text
     end
     row.body:SetText(bodyText)
@@ -417,7 +422,7 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     if not info.grouped then
         T.MessageFont(row.author,12,true,'goldBright')
         row.author:SetText(xfIcon(msg)..(Z.PlayerLink(conv,msg,plainName)));row.author:SetJustifyH(own and'RIGHT'or'LEFT')
-        if compact and s.timeFormat~='off'then T.Place(row.author,x,info.dateHeight,math.max(40,bw-90),16,row)
+        if compact and(s.timeFormat~='off'or msg.unconfirmed)then T.Place(row.author,x,info.dateHeight,math.max(40,bw-(msg.unconfirmed and 150 or 90)),16,row)
         else T.Place(row.author,x,info.dateHeight,bw,18,row)end
         T.NameColor(row.author,s.classColors and class or nil)
     end
@@ -427,12 +432,16 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
         row.icon:Show();T.SetSenderIcon(row.icon,s,conv,class,Z.store:Person(msg.sender))
         T.Place(row.icon,5,compact and info.dateHeight or y-8,size,size,row)
     end
-    local showTime=s.timeFormat~='off'and not(compact and info.grouped)
+    local showTime=(s.timeFormat~='off'or msg.unconfirmed==true)and not(compact and info.grouped)
     row.time:SetShown(showTime)
     if showTime then
         row.time:SetText(timeLink(stampText))
         if compact then T.Place(row.time,x,info.dateHeight+1,bw,14,row)
-        else T.Place(row.time,x,y+real+18,bw,14,row)end
+        else
+            -- The mark needs more room than a short bubble has: own messages end at the right edge.
+            local tw=msg.unconfirmed and math.max(bw,170)or bw
+            T.Place(row.time,own and x+bw-tw or x,y+real+18,tw,14,row)
+        end
     end
     return measured
 end

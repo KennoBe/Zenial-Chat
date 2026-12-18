@@ -537,13 +537,23 @@ function A:NewAttempt(c,text)
  self.serial=self.serial+1
  -- A failed send is only asked about right after it failed; later it is just a list entry.
  for i=#self.attempts,1,-1 do local old=self.attempts[i];if old.state=='failed'and clock()-old.at>300 then table.remove(self.attempts,i)end end
- local a={id='attempt:'..self.session..':'..self.serial,key=c.key,text=text,kind=c.kind,target=c.target,at=clock(),state='pending'}
+ local a={id='attempt:'..self.session..':'..self.serial,key=c.key,text=text,kind=c.kind,target=c.target,at=clock(),sentAt=now(),state='pending'}
  self.attempts[#self.attempts+1]=a;return a
 end
 function A:Confirm(c,text)
  for i,a in ipairs(self.attempts)do if a.state=='pending'and a.key==c.key and a.text==text then a.state='confirmed';table.remove(self.attempts,i);return a end end
 end
--- code names a known reason ('offline'). Then the text goes back into an empty draft at once (restored);
+-- Ten seconds without an echo and without an error: the text joins the conversation as an own message marked
+-- unconfirmed. A late echo takes the mark off. Lack of an echo proves no failure, so nothing is sent again.
+function A:ShowUnconfirmed()
+ for _,a in ipairs(self.attempts)do
+  if a.state=='pending'and not a.shown and clock()-a.at>10 then
+   a.shown=true;local c=self.store:Get(a.key)
+   if c then self.store:Append(c,{id=a.id,at=a.sentAt,sender=self.me.name,text=a.text,outgoing=true,ownCharacter=self.me.name,senderClass=self.me.classFile,unconfirmed=true},true)end
+  end
+ end
+end
+-- code names a known reason ('offline', 'throttled'). Then the text goes back into an empty draft at once (restored);
 -- the recovery button stays the fallback for everything else.
 function A:FailAttempt(a,errorText,code)
  if not a or a.state~='pending'then return end
@@ -582,17 +592,10 @@ function A:AttemptState(id)
 end
 function A:Recoveries(key)
  local out={};for _,r in ipairs(self.recoveries)do if r.key==key then out[#out+1]=r end end
- -- Lack of an echo proves no failure. Keep the original available for a manual decision.
- for _,a in ipairs(self.attempts)do
-  if a.key==key and a.state=='pending'and not a.reminderDismissed and clock()-a.at>10 then
-   out[#out+1]={id=a.id,text=a.text,key=a.key,error=Z.L and Z.L('Zustellung unbestätigt','Delivery unconfirmed')or'Delivery unconfirmed',unconfirmed=true}
-  end
- end
  return out
 end
 function A:DismissRecovery(id)
  for i=#self.recoveries,1,-1 do if self.recoveries[i].id==id then table.remove(self.recoveries,i);changed('recovery');return end end
- for _,a in ipairs(self.attempts)do if a.id==id and a.state=='pending'then a.reminderDismissed=true;changed('recovery',a.key);return end end
 end
 -- A contact that looks offline is sent to all the same: the state can be old, and the game answers for sure
 -- (FailAttempt then puts the text back). The fourth return value names a refusal the caller can act on: 'readonly'.
@@ -670,6 +673,10 @@ function A:OnEvent(event,...)
   -- The native not-found format carries the target as the game wrote it: with or without the own realm,
   -- in its own capitalisation. Both sides are compared in one form; other system errors are unrelated.
   local fmt=self:Text(self.api.ERR_CHAT_PLAYER_NOT_FOUND_S);local text=self:Text(args[1])
+  -- Too many messages in a short time: the game names no target, so only a single waiting conversation is matched.
+  if text and text==self:Text(self.api.ERR_CHAT_THROTTLED)then
+   self:FailMatching(function()return true end,L('Das Spiel begrenzt gerade deine Nachrichten. Nicht gesendet, bitte kurz warten.','The game is limiting your messages right now. Not sent, please wait a moment.'),'throttled');return
+  end
   if fmt and text then local pattern=fmt:gsub('([%^%$%(%)%%%.%[%]%*%+%-%?])','%%%1'):gsub('%%%%s','(.+)');local target=text:match('^'..pattern..'$')
    local key=target and self:NameKey(target)
    if key then
@@ -742,7 +749,10 @@ function A:OnEvent(event,...)
    self.store:SetPerson(sender,{class=senderClass,className=self:Text(localClass),race=race~=''and race or nil,raceName=self:Text(localRace),sex=self:Safe(sex)and type(sex)=='number'and sex or nil})
   end
  end
- if outgoing then self:Confirm(c,text)end
+ local confirmed=outgoing and self:Confirm(c,text)
+ -- The late echo of a message that is already in the conversation.
+ local shown=confirmed and confirmed.shown and self.store:Update(c.key,confirmed.id,{unconfirmed=false})
+ if shown then return c,shown,false end
  self.serial=self.serial+1;local line=self:Safe(args[11])and args[11]
  local id=line and line~=0 and'chat:'..self:Scope()..':'..self.session..':'..tostring(line)or'local:'..self.session..':'..self.serial
  local row={id=id,at=now(),sender=outgoing and self.me.name or sender,text=text,outgoing=outgoing==true,ownCharacter=outgoing and self.me.name or nil,senderClass=outgoing and self.me.classFile or senderClass,senderGuid=not outgoing and guid and guid:match('^Player%-')and guid or nil,raidWarning=raidWarning or nil}
