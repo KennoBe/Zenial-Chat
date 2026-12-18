@@ -228,12 +228,8 @@ function N.Submit()
         local who=c.kind=='BN_WHISPER'and c.name or c.target or c.name or''
         showError(f,string.format(Z.L('Senden ist gerade gesperrt. Schreib im Chat /w %s.','Sending is locked right now. Type /w %s in the chat.'),tostring(who)));return
     end
-    -- A warning about an offline contact is confirmed by sending the same text again.
-    local confirm=N.offlineConfirm;N.offlineConfirm=nil
-    local force=confirm~=nil and confirm.key==c.key and confirm.text==text
-    local ok,err,id,code=Z.adapter:Send(c,text,force and{force=true}or nil)
+    local ok,err,id=Z.adapter:Send(c,text)
     if not ok then
-        if code=='offline'then N.offlineConfirm={key=c.key,text=text};showError(f,tostring(err or''));return end
         showError(f,Z.L('Nicht gesendet: ','Not sent: ')..tostring(err or''));return
     end
     Z.store:AddSent(c.key,text);Z.store:SetDraft(c.key,'')

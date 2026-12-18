@@ -125,13 +125,9 @@ local function endHistory()U.historyPos=nil;U.historyDraft=nil end
 function U.Submit()
     local c=selected();if not c or not writable(c)then return end
     local text=U.input:GetText()
-    -- A warning about an offline contact is confirmed by sending the same text again.
-    local confirm=U.offlineConfirm;local force=confirm~=nil and confirm.key==c.key and confirm.text==text
-    U.offlineConfirm=nil
-    local ok,err,_,code=Z.adapter:Send(c,text,force and{force=true}or nil)
+    local ok,err=Z.adapter:Send(c,text)
     if ok then Z.store:AddSent(c.key,text);endHistory();U.input:SetText('');Z.store:SetDraft(c.key,'');U.Notice('');U.RequestRefresh('message',c.key)
     else
-        if code=='offline'then U.offlineConfirm={key=c.key,text=text}end
         U.Notice(err or Z.L('Nachricht konnte nicht gesendet werden.','Message could not be sent.'))
     end
 end
@@ -286,7 +282,6 @@ function U.Select(key,messageId,terms)
     local remembered=not messageId and old and old.key~=key and Z.store.settings.rememberScroll and(c.unread or 0)==0 and U.scrollMemory[key]or nil
     U.indexDirty=true;U.indexFull=true;U.indexSignature=nil;U.anchor=remembered;U.scroll=0;U.atEnd=not messageId and not remembered
     U.windowKey=nil;Z.Transcript.PrepareWindow(U,c,messageId or remembered and remembered.id or nil)
-    U.offlineConfirm=nil
     if Z.adapter and Z.adapter.presence then Z.adapter.presence:Probe(c)end
     U.frame:Show();U.Layout();U.Refresh()
     if messageId then Z.Transcript.Reveal(U,c,messageId)end
@@ -790,6 +785,30 @@ function U.RefreshRecovery()
     U.recovery.label:SetText(label)
     U.recovery:SetShown(#recoveries>0 and not U.settingsPanel:IsShown())
 end
+-- The input grows with its text, at most over half of the transcript. U.composerExtra is the height beyond the two
+-- lines it always has. Growing happens with the next frame; shrinking waits a moment, so that a text the game sends
+-- back at once (recipient offline) does not make the window jump.
+local INPUT_HEIGHT,INPUT_PAD,SHRINK_DELAY=38,16,.4
+local function wantedExtra()
+    local text=U.input:GetText()or''
+    if text==''or not U.inputBackground:IsShown()then return 0 end
+    local m=U.inputMeasure;local face,size,flags=U.input:GetFont()
+    if face and size then m:SetFont(face,size,flags or'')end
+    m:SetWidth(math.max(40,U.input:GetWidth()-20));m:SetText(text)
+    local room=math.max(0,math.floor((U.frame:GetHeight()-205)/2))
+    return math.max(0,math.min(room,math.ceil(m:GetStringHeight()or 0)+INPUT_PAD-INPUT_HEIGHT))
+end
+function U.FitInput()
+    if not U.inputMeasure or not U.metrics then return end
+    local want,have=wantedExtra(),U.composerExtra or 0
+    if want>have then U.composerExtra=want;U.shrinkAt=nil;U.composerPending=true
+    elseif want<have then U.shrinkAt=U.shrinkAt or Z.Clock()+SHRINK_DELAY
+    else U.shrinkAt=nil end
+end
+local function fitTick()
+    if U.shrinkAt and Z.Clock()>=U.shrinkAt then U.shrinkAt=nil;U.composerExtra=wantedExtra();U.composerPending=true end
+    if U.composerPending then U.composerPending=false;U.Layout();return true end
+end
 function U.Layout()
     if not U.frame or U.layoutRunning then return end;U.layoutRunning=true
     local T=Z.ChatTheme;local s=Z.store.settings
@@ -814,25 +833,26 @@ function U.Layout()
     T.Place(U.channelIcon,14,10,40,40,U.chatPanel);T.Place(U.channelName,66,9,content-114,26,U.chatPanel)
     T.Place(U.channelDetail,66,36,content-114,18,U.chatPanel);T.Place(U.more,content-40,15,30,28,U.chatPanel)
     T.Place(U.presenceDot,65,38,14,14,U.chatPanel)
-    T.Place(U.viewport,10,67,content-29,h-205,U.chatPanel);U.canvas:SetSize(content-29,h-205)
-    T.Place(U.empty,24,math.max(12,(h-205)/2-20),content-77,60,U.canvas)
-    T.Place(U.scrollbar,content-15,68,8,h-207,U.chatPanel)
-    local composerY=h-132
-    T.Place(U.composer,5,composerY,content-10,76,U.chatPanel)
+    -- Everything above the composer gives way to a grown input.
+    local extra=math.min(U.composerExtra or 0,math.max(0,math.floor((h-205)/2)));local rest=h-extra
+    T.Place(U.viewport,10,67,content-29,rest-205,U.chatPanel);U.canvas:SetSize(content-29,rest-205)
+    T.Place(U.empty,24,math.max(12,(rest-205)/2-20),content-77,60,U.canvas)
+    T.Place(U.scrollbar,content-15,68,8,rest-207,U.chatPanel)
+    T.Place(U.composer,5,rest-132,content-10,76+extra,U.chatPanel)
     local sendWidth=U.metrics.iconOnly and 38 or 100
-    T.Place(U.send,content-sendWidth-20,25,sendWidth,34,U.composer)
+    T.Place(U.send,content-sendWidth-20,25+extra,sendWidth,34,U.composer)
     U.send.label:SetText(U.metrics.iconOnly and''or Z.L('Senden','Send'))
     U.send.label:ClearAllPoints();U.send.label:SetPoint('TOPLEFT',U.send,'TOPLEFT',27,-3);U.send.label:SetPoint('BOTTOMRIGHT',U.send,'BOTTOMRIGHT',-5,3)
     U.send.symbol:ClearAllPoints();U.send.symbol:SetPoint(U.metrics.iconOnly and'CENTER'or'LEFT',U.send,U.metrics.iconOnly and'CENTER'or'LEFT',U.metrics.iconOnly and 0 or 8,0)
     T.Place(U.reply,10,25,content-30,34,U.composer);T.Place(U.readOnlyNote,10,25,content-30,34,U.composer)
-    T.Place(U.inputBackground,10,24,content-sendWidth-38,38,U.composer)
-    U.input:SetWidth(content-sendWidth-46);U.input:SetHeight(34)
+    T.Place(U.inputBackground,10,24,content-sendWidth-38,38+extra,U.composer)
+    U.input:SetWidth(content-sendWidth-46);U.input:SetHeight(34+extra)
     T.Place(U.placeholder,12,9,math.max(40,content-sendWidth-70),22,U.inputBackground)
     -- Above the right end of the input, in the free strip at the top of the composer.
     T.Place(U.inputCount,content-sendWidth-118,5,90,16,U.composer)
-    T.Place(U.notice,14,h-174,content-30,30,U.chatPanel)
-    T.Place(U.newest,math.max(12,(content-270)/2),h-181,math.min(270,content-28),28,U.chatPanel)
-    T.Place(U.recovery,14,h-181,math.min(300,content-28),28,U.chatPanel)
+    T.Place(U.notice,14,rest-174,content-30,30,U.chatPanel)
+    T.Place(U.newest,math.max(12,(content-270)/2),rest-181,math.min(270,content-28),28,U.chatPanel)
+    T.Place(U.recovery,14,rest-181,math.min(300,content-28),28,U.chatPanel)
     T.Place(U.grip,w-25,h-25,20,20,U.frame);U.grip:SetShown(not s.locked)
     T.Place(U.settingsPanel,7,43,w-14,h-50,U.frame)
     T.Place(U.back,w-14-172,8,160,28,U.settingsPanel)
@@ -841,7 +861,7 @@ function U.Layout()
     if U.LayoutQuick then U.LayoutQuick()end
     if U.LayoutSearch then U.LayoutSearch()end
     if Z.Complete then Z.Complete.Layout()end
-    U.indexDirty=true;U.indexFull=true;U.layoutRunning=false;U.Refresh()
+    U.indexDirty=true;U.indexFull=true;U.layoutRunning=false;U.Refresh();U.FitInput()
 end
 function U.Build()
     if U.frame then return end
@@ -897,9 +917,10 @@ function U.Build()
         if U.historyPos and self:GetText()~=U.historyValue then U.historyPos=nil;U.historyDraft=nil end
         if not U.loadingDraft and not U.historyPos and selected()then Z.store:SetDraft(selected().key,self:GetText())end
         U.placeholder:SetShown(self:GetText()=='')
-        U.UpdateCount()
+        U.UpdateCount();U.FitInput()
         if Z.Complete then Z.Complete.Update()end
     end)
+    U.inputMeasure=T.Text(U.composer,'',14,false,'muted');U.inputMeasure:SetWordWrap(true);U.inputMeasure:SetPoint('TOPLEFT',U.composer,'TOPLEFT',0,0);U.inputMeasure:SetAlpha(0)
     U.inputCount=T.Text(U.composer,'',11,false,'muted');U.inputCount:SetJustifyH('RIGHT');U.inputCount:Hide()
     U.input:SetScript('OnEditFocusGained',U.UpdateCount);U.input:HookScript('OnEditFocusLost',U.UpdateCount)
     U.input:HookScript('OnEditFocusLost',function()if Z.Complete then Z.Complete.Close()end end)
@@ -938,7 +959,7 @@ function U.Build()
         if U.tick>=1/30 then
             local step=U.tick;U.tick=0
             if U.resizePending then U.resizePending=false;U.Layout();U.SaveGeometry()
-            elseif U.dirty then U.Refresh()end
+            elseif not fitTick()and U.dirty then U.Refresh()end
             U.SearchTick()
             U.UpdateFade(step)
             U.UpdateAlpha()

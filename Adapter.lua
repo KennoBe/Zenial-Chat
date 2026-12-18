@@ -594,9 +594,9 @@ function A:DismissRecovery(id)
  for i=#self.recoveries,1,-1 do if self.recoveries[i].id==id then table.remove(self.recoveries,i);changed('recovery');return end end
  for _,a in ipairs(self.attempts)do if a.id==id and a.state=='pending'then a.reminderDismissed=true;changed('recovery',a.key);return end end
 end
--- opts.force sends to a contact that is known to be offline (the player confirmed it). The fourth return
--- value names a refusal the caller can act on: 'offline' or 'readonly'.
-function A:Send(c,text,opts)
+-- A contact that looks offline is sent to all the same: the state can be old, and the game answers for sure
+-- (FailAttempt then puts the text back). The fourth return value names a refusal the caller can act on: 'readonly'.
+function A:Send(c,text)
  if not c or not self:Text(text)or not text:find('%S')then return false,L('Gib eine Nachricht ein.','Enter a message.')end
  -- The last word on read-only conversations, whatever the window shows.
  if guildKinds[c.kind]then
@@ -620,10 +620,6 @@ function A:Send(c,text,opts)
   fn=p.C_ChatInfo and p.C_ChatInfo.SendChatMessage or p.SendChatMessage
  else return false,L('Nicht unterstütztes Gespräch.','Unsupported conversation.')end
  if type(fn)~='function'or((c.kind=='WHISPER'or c.kind=='BN_WHISPER'or c.kind=='CHANNEL')and not target)then return false,L('Empfänger nicht verfügbar.','Recipient is unavailable.')end
- -- Only a reliably known offline state warns first; unknown is never treated as offline.
- if(c.kind=='WHISPER'or c.kind=='BN_WHISPER')and not(opts and opts.force)and self.presence and self.presence:State(c)=='offline'then
-  return false,string.format(L('%s ist offline. Noch einmal senden, um es trotzdem zu versuchen.','%s is offline. Send again to try anyway.'),c.alias or c.name or'?'),nil,'offline'
- end
  local a=self:NewAttempt(c,text);local ok,result
  -- A group conversation sends to the chat of the group the player is in now (party or instance).
  local chatType=groups[c.kind]and self.groupKind or c.kind
