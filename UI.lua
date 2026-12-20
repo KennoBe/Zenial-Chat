@@ -221,6 +221,23 @@ function Z.OpenWhisper(target,text)
     local ok,shown=pcall(U.OpenFromAddon,target,text)
     return ok and shown==true
 end
+-- For other ZENIAL addons (the guild welcome of ZENIAL Community): opens the conversation of the current guild; text
+-- (optional) replaces the input text. Nothing is sent, the player presses Enter. The keyboard follows the menu entry's
+-- rule. False without a guild or without the right to write there (the caller then opens its own box).
+function U.OpenGuildFromAddon(text)
+    if not Z.ready and Z.Initialize then Z.Initialize()end
+    if not(Z.ready and Z.store and Z.adapter and Z.adapter.guildScope)then return false end
+    local c=Z.store:Get(Z.Store.Key({kind='GUILD',scope=Z.adapter.guildScope}))
+    if not writable(c)or U.Select(c.key)==false or not U.frame:IsShown()then return false end
+    text=Z.adapter:Text(text)
+    if text and text~=''then U.input:SetText(text)end
+    focusIfFree(c)
+    return true
+end
+function Z.OpenGuild(text)
+    local ok,shown=pcall(U.OpenGuildFromAddon,text)
+    return ok and shown==true
+end
 function U.AttachMenu()
     if U.menuAttached or type(Menu)~='table'or type(Menu.ModifyMenu)~='function'then return end
     U.menuAttached=true
