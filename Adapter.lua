@@ -183,7 +183,7 @@ function A:RefreshIdentity()
  if self.store.worldMode then
   for _,c in pairs(self.store.conversations)do
    local scope=Z.Store.EmptyRealmScope(c,'x')
-   if scope and(c.kind=='WHISPER'or faction and(c.kind=='XFACTION'and c.target==faction or c.kind=='CHANNEL'and c.scope==':'..faction))then self.store:StampWorld(c)end
+   if scope and(c.kind=='WHISPER'or faction and c.kind=='CHANNEL'and c.scope==':'..faction)then self.store:StampWorld(c)end
   end
  end
  self:MergeWorlds()
@@ -377,10 +377,9 @@ function A:CombineInstanceChats()
 end
 -- One rule for every view and for sending. Returns listed, writable, reason:
 -- reason 'archive' (another or a former guild, read only), 'permission' (no right to write),
--- 'officer' (no right to read the officer chat), 'xfaction' (read-only opposite faction).
+-- 'officer' (no right to read the officer chat).
 function A:Access(c)
  if type(c)~='table'then return false,false end
- if c.kind=='XFACTION'then return true,false,'xfaction'end
  if groups[c.kind]and(c.kind~=groupConversationKind(self.groupKind)or c.scope~=self:GroupScope())then return true,false,'group'end
  if not guildKinds[c.kind]then return true,true end
  local scope=self:CanonicalScope(c.scope);local view=self:GuildView()

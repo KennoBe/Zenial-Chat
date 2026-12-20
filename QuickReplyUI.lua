@@ -8,7 +8,7 @@ local SHIFT=40 -- room the button takes from the input
 local offset=0
 local function L(de,en)return Z.L(de,en)end
 local function selected()return Z.store and Z.store:Get(Z.store.db.ui.selected)end
-local function usable(c)return c~=nil and c.kind~='XFACTION'and(not Z.adapter or Z.adapter:CanWrite(c))end
+local function usable(c)return c~=nil and(not Z.adapter or Z.adapter:CanWrite(c))end
 local function items()
     local P=Z.Phrases;local query=U.quickSearch:GetText()
     if query~=''then return P.Templates(query)end
@@ -78,7 +78,7 @@ local function buildList()
     f.empty=T.Text(f,'',12,false,'muted');T.Place(f.empty,18,56,300,20,f)
     f.manage=T.Button(f,L('Vorlagen verwalten …','Manage templates …'),function()
         U.CloseQuick()
-        if Z.PhraseUI then pcall(Z.PhraseUI.Open,nil,'templates')end
+        if Z.PhraseUI then pcall(Z.PhraseUI.Open,'templates')end
     end)
 end
 function U.CloseQuick()

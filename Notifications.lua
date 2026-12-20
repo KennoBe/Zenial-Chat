@@ -115,8 +115,7 @@ local function subLine(conv,person)
     elseif k=='BN_WHISPER'then return type(conv.target)=='string'and conv.target or''
     elseif k=='GUILD'or k=='OFFICER'then return Z.L('Gilde','Guild')
     elseif k=='PARTY'or k=='RAID'or k=='INSTANCE_CHAT'then return Z.L('Gruppe','Group')
-    elseif k=='CHANNEL'then return Z.L('Kanal','Channel')
-    elseif k=='XFACTION'then return Z.L('Gegnerische Fraktion','Opposite faction')end
+    elseif k=='CHANNEL'then return Z.L('Kanal','Channel')end
     return''
 end
 -- Busy: the player is typing, an error waits for a decision, or the banner is being moved.

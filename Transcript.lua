@@ -16,11 +16,8 @@ local function estimate(text,width,size,spacing)
     else lines=math.max(1,math.ceil(characters(plain)*size*.52/math.max(40,width)))end
     return lines*(size+3+spacing)
 end
--- Opposite-faction messages show a header and an interpretation around the original text. The index only needs
--- a size estimate for them: the real height is measured when the row is drawn.
-local function messagePlain(msg,conv)
+local function messagePlain(msg)
     if msg.deleted then return Z.L('Nachricht gelöscht','Message deleted')end
-    if conv and conv.kind=='XFACTION'then return'\n'..(type(msg.text)=='string'and msg.text or'')..'\n\n'end
     return msg.text or''
 end
 local function avatar(s)
@@ -35,15 +32,14 @@ local function rowHeight(info,s)
     if s.layoutStyle=='compact'then return info.dateHeight+(info.grouped and 1 or 16)+info.bodyHeight+10+3 end
     return info.dateHeight+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and not info.msg.unconfirmed and 6 or 14)
 end
-local function groupedWith(previous,msg,s,conv)
-    if conv and conv.kind=='XFACTION'then return false end
+local function groupedWith(previous,msg,s)
     if msg.unconfirmed then return false end -- its mark stands in the line a grouped message leaves out
     if not s.groupMessages or s.layoutStyle=='classic'or not previous or previous.context or msg.context then return false end
     local last=previous.msg
     return last.sender==msg.sender and(last.outgoing==true)==(msg.outgoing==true)and(tonumber(msg.at)or 0)-(tonumber(last.at)or 0)<=GROUP_SECONDS
 end
-local function addRow(u,msg,i,width,size,s,conv)
-    local plain=messagePlain(msg,conv);local previous=u.rowInfo[i-1]
+local function addRow(u,msg,i,width,size,s)
+    local plain=messagePlain(msg);local previous=u.rowInfo[i-1]
     local classic=s.layoutStyle=='classic'
     local bodyMax=classic and math.max(90,width-16)or math.max(90,math.floor(width*.79)-bubbleLeft(s))
     local day=Z.Format.DayKey(msg.at)
@@ -51,7 +47,7 @@ local function addRow(u,msg,i,width,size,s,conv)
     local cached=u.measured[msg.id]
     local bodyHeight=cached and cached.text==plain and cached.height or estimate(plain,bodyMax,size,s.lineSpacing)
     local info={bodyMax=bodyMax,bodyHeight=bodyHeight,dateHeight=dateHeight,day=day,msg=msg,plain=plain,at=msg.at,context=msg.context}
-    info.grouped=dateHeight==0 and groupedWith(previous,msg,s,conv)
+    info.grouped=dateHeight==0 and groupedWith(previous,msg,s)
     info.height=rowHeight(info,s)
     u.rowInfo[i]=info;u.rowMessages[i]=msg
     u.prefix[i+1]=u.prefix[i]+info.height
@@ -63,7 +59,7 @@ local function appendOnly(u,conv,base,count)
     if u.indexFull or not n or n<1 or not u.rowInfo or u.indexMessages~=conv.messages or count<=n then return false end
     for i=1,n do
         local info,msg=u.rowInfo[i],conv.messages[base+i]
-        if not info or info.msg~=msg or info.at~=msg.at or info.context~=msg.context or info.plain~=messagePlain(msg,conv)then return false end
+        if not info or info.msg~=msg or info.at~=msg.at or info.context~=msg.context or info.plain~=messagePlain(msg)then return false end
     end
     return true
 end
@@ -83,7 +79,7 @@ function R.Index(u,conv)
     local first=1
     if appendOnly(u,conv,base,count)then first=u.indexCount+1
     else u.prefix={0};u.rowInfo={};u.rowMessages={}end
-    for i=first,count do addRow(u,conv.messages[base+i],i,width,size,s,conv)end
+    for i=first,count do addRow(u,conv.messages[base+i],i,width,size,s)end
     u.indexFull=false
     u.indexMessages=conv.messages;u.indexCount=count;u.indexDirty=false
     u.maximum=math.max(0,u.prefix[#u.prefix]-u.viewport:GetHeight())
@@ -124,135 +120,6 @@ end
 local function loadNewer(u)
     u.windowEnd=u.windowEnd+R.WINDOW_STEP;u.indexDirty=true;u.indexFull=true
 end
--- Opposite faction ---------------------------------------------------------------------------
--- Text of other players and learned meanings are data, never markup: a pipe is doubled.
-local function escape(text)return(tostring(text):gsub('|','||'))end
-local CHANNELS={SAY={'Sagen','Say'},YELL={'Schreien','Yell'}}
-local HEAD_COLOR,READING_COLOR='|cffa79c84','|cffd9c58a'
-local function wordList(text)
-    local words={}
-    if type(text)=='string'then for word in text:gmatch('%S+')do words[#words+1]=word end end
-    return words
-end
--- Words are clickable when a correction can be stored for them: not for exact lines, only for a known language.
-local function wordsEditable(msg)
-    return msg.reading~='exact'and Z.Interpret and Z.Interpret.LanguageId(msg.language)~=nil and not tostring(msg.id):find('|',1,true)
-end
-local GOLD,RED='|cffffd100','|cffe0705a'
-local SOURCES={learned={'eigene Bedeutung','own meaning'},measured={'Wortliste','word list'},computed={'Wortliste','word list'},public={'Wortliste','word list'}}
-local ELLIPSIS='\226\128\166'
--- Messages whose details are open. Lives for the session only, never saved.
-R.xfOpen={}
--- Words with a learned meaning are gold, words without any candidate red. Exact and spelled lines stay plain.
-local function originalLine(msg,detail)
-    local text=msg.text
-    if type(text)~='string'or text==''then return nil end
-    if not wordsEditable(msg)then return escape(text)end
-    local words=type(detail)=='table'and detail.kind~='spelled'and detail.words or nil
-    local n=0
-    return(text:gsub('(%s*)(%S+)',function(space,word)
-        n=n+1
-        local link='|Hzchatxf:'..msg.id..':'..n..'|h'..escape(word)..'|h'
-        local entry=words and words[n]
-        if entry then
-            if entry.source=='learned'then link=GOLD..link..'|r'
-            elseif entry.source==nil then link=RED..link..'|r'end
-        end
-        return space..link
-    end))
-end
--- One line per word: what it was read as and where that comes from.
-local function detailLines(detail)
-    local lines={}
-    for _,e in ipairs(detail.words)do
-        local source=SOURCES[e.source]
-        local line=escape(e.fake or'')..' = '..escape(e.chosen or ELLIPSIS)..' · '..(source and Z.L(source[1],source[2])or Z.L('unbekannt','unknown'))
-        if type(e.alternatives)=='table'and#e.alternatives>0 then
-            local alts={}
-            for _,a in ipairs(e.alternatives)do alts[#alts+1]=escape(a)end
-            line=line..Z.L(' · auch: ',' · also: ')..table.concat(alts,', ')
-        end
-        lines[#lines+1]=READING_COLOR..line..'|r'
-    end
-    return lines
-end
--- Header, original text and interpretation of one message. The interpretation is computed here, never stored,
--- so a correction takes effect on the next draw. Never shows a probability.
-function R.OppositeText(msg)
-    local head={}
-    local channel=CHANNELS[msg.channel]
-    if channel then head[#head+1]=Z.L(channel[1],channel[2])end
-    if type(msg.language)=='string'and msg.language~=''then head[#head+1]=escape(msg.language)end
-    local lines={HEAD_COLOR..table.concat(head,' · ')..'|r'}
-    local reading,meaning,detail=msg.reading,msg.meaning,nil
-    if reading~='exact'then reading,meaning,detail=Z.Interpret.Read(msg)end
-    local original=originalLine(msg,detail)
-    if original then lines[#lines+1]=original end
-    local label
-    if reading=='exact'then label=Z.L('Exakt decodiert: ','Decoded exactly: ')..escape(meaning or'')
-    elseif reading=='guess'then
-        if type(detail)=='table'and detail.own then label=Z.L('Eigene Bedeutung: ','Own meaning: ')..escape(meaning or'')
-        else label=Z.L('Vermutete Bedeutung: ','Presumed meaning: ')..escape(meaning or'')..Z.L(' (Vermutung)',' (guess)')end
-    else
-        label=Z.L('Nicht interpretierbar','Cannot be interpreted')
-        if wordsEditable(msg)then label=label..Z.L(' · Klick auf ein Wort legt eine Bedeutung fest.',' · Click a word to set a meaning.')end
-    end
-    local id=tostring(msg.id)
-    local expandable=reading=='guess'and type(detail)=='table'and detail.kind~='spelled'and type(detail.words)=='table'and not id:find('|',1,true)
-    local line=READING_COLOR..label..'|r'
-    if expandable then line=line..' |Hzchatxfd:'..id..'|h|cffffe05c['..Z.L('Einzelheiten','Details')..']|r|h'end
-    lines[#lines+1]=line
-    if expandable and R.xfOpen[id]then for _,l in ipairs(detailLines(detail))do lines[#lines+1]=l end end
-    return table.concat(lines,'\n')
-end
-local function learnedMeaning(language,word)
-    local db=Z.store and Z.store.db
-    local list=db and type(db.learned)=='table'and db.learned[language]
-    return type(list)=='table'and list[Z.Interpret.Key(word)]or nil
-end
-local function rebuild(u)
-    u.measured={};u.indexDirty=true;u.indexFull=true;u.Refresh()
-end
--- Measured heights are dropped and the transcript is drawn again; nothing happens without a window.
-function R.Invalidate()
-    local u=Z.UI
-    if u and u.frame then rebuild(u)end
-end
-local function meaningError(u,err)
-    if err=='limit'then u.Notice(Z.L('Zu viele eigene Bedeutungen für diese Sprache. Vergiss zuerst einige.','Too many own meanings for this language. Forget some first.'))
-    else u.Notice(Z.L('Ungültige Bedeutung: höchstens 64 Zeichen, keine Steuerzeichen und kein senkrechter Strich.','Invalid meaning: at most 64 characters, no control characters and no vertical bar.'))end
-end
--- Click on a word of an original line: set or forget its meaning, or take one of the other readings.
-function R.WordMenu(id,position)
-    local u=Z.UI;local conv=Z.store:Get(Z.store.db.ui.selected)
-    if not u or not conv or conv.kind~='XFACTION'then return end
-    local index=Z.store:IndexOf(conv.key,id);local msg=index and conv.messages[index]
-    if not msg or not wordsEditable(msg)then return end
-    local word=wordList(msg.text)[position];if not word then return end
-    local language=Z.Interpret.LanguageId(msg.language)
-    local current=learnedMeaning(language,word)
-    local items={{text=Z.L('Bedeutung festlegen …','Set meaning …'),run=function()
-        u.Prompt(Z.L('Bedeutung von ','Meaning of ')..Z.Plain(word),current or'',function(value)
-            local ok,err=Z.Interpret.Learn(language,word,value)
-            if ok then rebuild(u)else meaningError(u,err)end
-        end)
-    end}}
-    local _,_,detail=Z.Interpret.Read(msg)
-    local entry=type(detail)=='table'and type(detail.words)=='table'and detail.words[position]or nil
-    for i,alt in ipairs(entry and type(entry.alternatives)=='table'and entry.alternatives or{})do
-        if i>3 or type(alt)~='string'then break end
-        items[#items+1]={text=string.format(Z.L('„%s“ übernehmen','Use “%s”'),escape(alt)),run=function()
-            local ok,err=Z.Interpret.Learn(language,word,alt)
-            if ok then rebuild(u)else meaningError(u,err)end
-        end}
-    end
-    if current then
-        items[#items+1]={text=Z.L('Bedeutung vergessen','Forget meaning'),run=function()
-            Z.Interpret.Forget(language,word);rebuild(u)
-        end}
-    end
-    u.ShowMenu(u.frame,items,true)
-end
 -- A line the game filtered arrives as a warning with a show link. The click frees it in the game (its own chat
 -- windows too) and the original text replaces the warning in the stored message.
 function R.Uncensor(msg,lineID,link,text,button)
@@ -274,14 +141,6 @@ local function handleLink(self,link,text,button)
     if censored then R.Uncensor(self.message,tonumber(censored),link,text,button);return end
     local url=link:match('^zchaturl:(.+)$')
     if url then Z.UI.ShowCopy(url,Z.L('Adresse kopieren · Strg+C','Copy address · Ctrl+C'));return end
-    local xfId,xfWord=link:match('^zchatxf:(.+):(%d+)$')
-    if xfId then R.WordMenu(xfId,tonumber(xfWord));return end
-    local detailId=link:match('^zchatxfd:(.+)$')
-    if detailId then
-        R.xfOpen[detailId]=not R.xfOpen[detailId]or nil
-        if Z.UI and Z.UI.frame then rebuild(Z.UI)end
-        return
-    end
     if link:match('^zchattime:')then
         if self.message and IsShiftKeyDown and IsShiftKeyDown()then Z.UI.QuoteMessage(self.message,'time')end
         return
@@ -312,10 +171,6 @@ local function handleLinkEnter(self,link)
     if not Z.Safe(link)or type(link)~='string'then return end
     local msg=self.message;local conv=Z.store:Get(Z.store.db.ui.selected)
     if link:match('^zchaturl:')then Z.ChatTheme.Tooltip(self,link:match('^zchaturl:(.+)$')or'',Z.L('Klicken zum Kopieren. Addons können keinen Browser öffnen.','Click to copy. Addons cannot open a browser.'));return end
-    if link:match('^zchatxf:')then
-        Z.ChatTheme.Tooltip(self,Z.L('Bedeutung festlegen','Set meaning'),Z.L('Klick: Bedeutung festlegen …','Click: set meaning …'));return
-    end
-    if link:match('^zchatxfd:')then return end
     if link:match('^zchattime:')then
         if msg then Z.ChatTheme.Tooltip(self,Z.Format.FullTime(msg.at),Z.L('Shift-Klick zitiert die Nachricht in die Eingabe.','Shift-click quotes the message into the input.'))end
         return
@@ -368,7 +223,7 @@ local function senderClass(conv,msg)
     return conv.kind=='WHISPER'and conv.classFile or nil
 end
 -- Original icon in front of the name of a player Zenial Community has confirmed (read when drawing, never stored).
-local function xfIcon(msg)
+local function zenialIcon(msg)
     if msg.outgoing or type(msg.senderGuid)~='string'or not Z.CommunityBridge then return''end
     local ok,icon=pcall(Z.CommunityBridge.Icon,msg.senderGuid)
     return ok and type(icon)=='string'and icon or''
@@ -391,7 +246,7 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
         local who=Z.PlayerLink(conv,msg,'|cff'..nameColor..plainName..'|r')
         local icon=s.senderIcon~='none'and not own and T.InlineIcon(s,class,Z.store:Person(msg.sender),math.max(12,s.fontSize))or''
         local prefix=(s.timeFormat~='off'or msg.unconfirmed)and timeLink('|cffa79c84'..stampText..'|r')..' 'or''
-        bodyText=prefix..icon..(icon~=''and' 'or'')..xfIcon(msg)..who..': '..text
+        bodyText=prefix..icon..(icon~=''and' 'or'')..zenialIcon(msg)..who..': '..text
     end
     row.body:SetText(bodyText)
     local bodyWidth=classic and info.bodyMax or math.min(info.bodyMax,math.max(100,math.ceil(row.body:GetUnboundedStringWidth())+2))
@@ -421,7 +276,7 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     row.author:SetShown(not info.grouped)
     if not info.grouped then
         T.MessageFont(row.author,12,true,'goldBright')
-        row.author:SetText(xfIcon(msg)..(Z.PlayerLink(conv,msg,plainName)));row.author:SetJustifyH(own and'RIGHT'or'LEFT')
+        row.author:SetText(zenialIcon(msg)..(Z.PlayerLink(conv,msg,plainName)));row.author:SetJustifyH(own and'RIGHT'or'LEFT')
         if compact and(s.timeFormat~='off'or msg.unconfirmed)then T.Place(row.author,x,info.dateHeight,math.max(40,bw-(msg.unconfirmed and 150 or 90)),16,row)
         else T.Place(row.author,x,info.dateHeight,bw,18,row)end
         T.NameColor(row.author,s.classColors and class or nil)
@@ -482,8 +337,7 @@ function R.Render(u,secondPass)
                 if row.bodyFrame.message~=msg then row.bodyFrame.message=msg;row.bodyFrame.overLink=false end
                 local text=msg.deleted and Z.L('Nachricht gelöscht','Message deleted')or msg.text or''
                 if not msg.deleted then
-                    if conv.kind=='XFACTION'then text=R.OppositeText(msg)
-                    elseif s.urlLinks then text=Z.Format.Linkify(text)end
+                    if s.urlLinks then text=Z.Format.Linkify(text)end
                     if msg.mention and Z.adapter then text=Z.Format.Highlight(text,Z.adapter:MentionTerms(),true)end
                     if u.highlightKey==conv.key and u.highlightTerms then text=Z.Format.Highlight(text,u.highlightTerms)end
                 end

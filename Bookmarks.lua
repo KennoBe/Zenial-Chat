@@ -30,7 +30,6 @@ function B.Add(conv,msg)
     local list=entries()
     if not list or type(conv)~='table'or type(msg)~='table'or msg.context or msg.deleted or msg.id==nil then return nil,'invalid'end
     local text=msg.text
-    if type(text)~='string'or text==''then text=msg.meaning end
     if type(text)~='string'or text==''or type(conv.key)~='string'or not Z.Safe(text,msg.id,msg.sender)then return nil,'invalid'end
     local key,id=conv.key,tostring(msg.id)
     if B.Has(key,id)then return true end

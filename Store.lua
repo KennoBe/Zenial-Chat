@@ -20,7 +20,6 @@ local defaults = {
     searchHistoryEnabled = false,
     retentionCount = 5000, retentionDays = 0,
     toastDuration = 5, suppressInCombat = false,
-    xfChatHint = true,
     -- Own words that count as a mention besides the character name (B3).
     mentionWords = {},
 }
@@ -86,7 +85,7 @@ local function applyDefaults(settings)
     end
     local booleanKeys = { 'previews', 'locked', 'focusOnOpen', 'autoOpen', 'openGameWhispers', 'publicChannels', 'minimapHidden',
         'classColors', 'dateSeparators', 'sidebarCompact', 'groupMessages', 'urlLinks', 'inputHistory',
-        'rememberScroll', 'fadeEnabled', 'searchHistoryEnabled', 'suppressInCombat', 'xfChatHint', 'atComplete', 'hideOtherGroups' }
+        'rememberScroll', 'fadeEnabled', 'searchHistoryEnabled', 'suppressInCombat', 'atComplete', 'hideOtherGroups' }
     for _, key in ipairs(booleanKeys) do
         if type(settings[key]) ~= 'boolean' then settings[key] = defaults[key] end
     end
@@ -117,7 +116,6 @@ local function applyDefaults(settings)
         bnet = { sound = true, toast = true, reply = true },
         -- The client plays its own raid warning sound; a second one stays opt-in.
         raidWarning = { sound = false, toast = false },
-        opposite = { sound = false, toast = false },
         -- The own name or a keyword in guild, group and channel chats.
         mentions = { sound = true, toast = true },
     }
@@ -209,9 +207,8 @@ local kindGroups = {
     GUILD = 'guild', OFFICER = 'guild',
     PARTY = 'groups', RAID = 'groups', INSTANCE_CHAT = 'groups',
     WHISPER = 'people', BN_WHISPER = 'people', CHANNEL = 'channels',
-    XFACTION = 'opposite',
 }
-local groupOrder = { guild = 1, groups = 2, people = 3, channels = 4, opposite = 5 }
+local groupOrder = { guild = 1, groups = 2, people = 3, channels = 4 }
 
 function Store.Group(kind)
     return kindGroups[string.upper(tostring(kind or ''))]
@@ -230,10 +227,6 @@ function Store.Key(spec)
     if kind == 'WHISPER' or kind == 'BN_WHISPER' then
         parts[#parts + 1] = encode(spec.target)
         if spec.scope ~= nil then parts[#parts + 1] = encode(spec.scope) end
-    elseif kind == 'XFACTION' then
-        -- One fixed conversation per own realm and own faction: scope is the realm, target the faction.
-        parts[#parts + 1] = encode(spec.scope)
-        parts[#parts + 1] = encode(spec.target)
     elseif kind == 'CHANNEL' then
         parts[#parts + 1] = encode(spec.scope)
         parts[#parts + 1] = encode(spec.channelName or spec.target)
@@ -261,9 +254,6 @@ local function indexConversation(self, conversation)
     self._messageIndexes[conversation.key] = index
 end
 
--- The opposite-faction conversation holds at most this many messages, whatever the retention settings say.
-local OPPOSITE_LIMIT = 200
-
 function Store.New(db, nowFn)
     if type(db) ~= 'table' then db = {} end
     local self = setmetatable({ Z = Z, db = db, now = type(nowFn) == 'function' and nowFn or function() return 0 end, _messageIndexes = {}, _localId = 0 }, Store)
@@ -277,6 +267,22 @@ function Store.New(db, nowFn)
     if ui.selected ~= nil and type(ui.selected) ~= 'string' then ui.selected = tostring(ui.selected) end
     self.ui = ui
     self.conversations = ensureTable(db, 'conversations')
+    -- The opposite-faction area is gone. What it saved stays in the file, parked in db.hiddenXfaction, where no
+    -- list, search, counter or selection reaches it.
+    local function parked()
+        if type(db.hiddenXfaction) ~= 'table' then db.hiddenXfaction = {} end
+        return db.hiddenXfaction
+    end
+    for key, conversation in pairs(self.conversations) do
+        if type(conversation) == 'table' and conversation.kind == 'XFACTION' then
+            local hidden = parked()
+            if type(hidden.conversations) ~= 'table' then hidden.conversations = {} end
+            hidden.conversations[key] = conversation
+            self.conversations[key] = nil
+            if ui.selected == tostring(conversation.key or key) then ui.selected = nil end
+        end
+    end
+    if type(ui.selected) == 'string' and ui.selected:sub(1, 9) == 'XFACTION:' then ui.selected = nil end
     -- Community chats are gone; their cached conversations could no longer load anything.
     for key, conversation in pairs(self.conversations) do
         if type(conversation) == 'table' and conversation.kind == 'COMMUNITY' then
@@ -324,7 +330,11 @@ function Store.New(db, nowFn)
     local bookmarks, listed = {}, {}
     if type(db.bookmarks) == 'table' then
         for _, entry in ipairs(db.bookmarks) do
-            if type(entry) == 'table' and type(entry.key) == 'string' and type(entry.id) == 'string'
+            if type(entry) == 'table' and (entry.kind == 'XFACTION' or type(entry.key) == 'string' and entry.key:sub(1, 9) == 'XFACTION:') then
+                local hidden = parked()
+                if type(hidden.bookmarks) ~= 'table' then hidden.bookmarks = {} end
+                hidden.bookmarks[#hidden.bookmarks + 1] = entry
+            elseif type(entry) == 'table' and type(entry.key) == 'string' and type(entry.id) == 'string'
                 and type(entry.text) == 'string' and not (listed[entry.key] and listed[entry.key][entry.id]) then
                 listed[entry.key] = listed[entry.key] or {}
                 listed[entry.key][entry.id] = true
@@ -343,7 +353,6 @@ function Store.New(db, nowFn)
     self._peopleCount = 0
     for _ in pairs(self.people) do self._peopleCount = self._peopleCount + 1 end
     self:ForgetPeople()
-    for _, conversation in pairs(self.conversations) do self:CapOpposite(conversation) end
     if self.settings.retentionCount > 0 or self.settings.retentionDays > 0 then self:PruneAll() end
     return self
 end
@@ -459,7 +468,6 @@ function Store:Append(conversation, message, visibleAtEnd)
         conversation.closed = false
     end
     self:Prune(conversation)
-    self:CapOpposite(conversation)
     notify(self, 'message', key)
     return stored, true
 end
@@ -658,11 +666,6 @@ function Store:Prune(conversation)
     if #conversation.messages <= count + math.max(20, math.floor(count * .05)) then return end
     removeOldest(self, conversation, prunableCount(self, conversation, count, self.settings.retentionDays))
 end
-function Store:CapOpposite(conversation)
-    if conversation.kind ~= 'XFACTION' then return end
-    local excess = #conversation.messages - OPPOSITE_LIMIT
-    if excess > 0 then removeOldest(self, conversation, excess) end
-end
 function Store:PruneAll()
     for _, conversation in pairs(self.conversations) do
         removeOldest(self, conversation, prunableCount(self, conversation, self.settings.retentionCount, self.settings.retentionDays))
@@ -779,13 +782,13 @@ function Store:Relocate(key, scope)
     return conversation
 end
 -- The scope a conversation gets once the realm is known, when only the empty realm kept it apart; nil for every
--- other conversation. The scope of a whisper and of the opposite faction is the realm itself, that of a channel
+-- other conversation. The scope of a whisper is the realm itself, that of a channel
 -- is "realm:faction".
 function Store.EmptyRealmScope(conversation, realm)
     local scope = conversation.scope
     if type(scope) ~= 'string' or type(realm) ~= 'string' or realm == '' then return nil end
     local kind = conversation.kind
-    if (kind == 'WHISPER' or kind == 'XFACTION') and scope == '' then return realm end
+    if kind == 'WHISPER' and scope == '' then return realm end
     if kind == 'CHANNEL' and scope:sub(1, 1) == ':' then return realm .. scope end
 end
 

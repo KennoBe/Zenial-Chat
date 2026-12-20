@@ -19,8 +19,7 @@ C.icons={COMMUNITY='Interface\\GossipFrame\\GossipGossipIcon',GUILD='Interface\\
     OFFICER='Interface\\Icons\\INV_Misc_Note_01',PARTY='Interface\\Icons\\INV_Misc_GroupNeedMore',
     RAID='Interface\\Icons\\INV_Misc_GroupNeedMore',INSTANCE_CHAT='Interface\\Icons\\INV_Misc_GroupNeedMore',
     WHISPER='Interface\\GossipFrame\\GossipGossipIcon',BN_WHISPER='Interface\\FriendsFrame\\Battlenet-Portrait',
-    CHANNEL='Interface\\GossipFrame\\GossipGossipIcon',general='Interface\\GossipFrame\\GossipGossipIcon',
-    horde='Interface\\Icons\\INV_BannerPVP_01',alliance='Interface\\Icons\\INV_BannerPVP_02'}
+    CHANNEL='Interface\\GossipFrame\\GossipGossipIcon',general='Interface\\GossipFrame\\GossipGossipIcon'}
 -- Symbols of the settings pages: names of the shared icon atlas.
 C.pageIcons={appearance='layers',messages='whisper',behavior='settings',notifications='bell',history='history',blizzard='addons'}
 -- Client fonts for the message text.
@@ -232,18 +231,12 @@ function C.Icon(parent,conversation)
     C.SetIcon(f,conversation or{})
     return f
 end
--- The banner of the other faction; unknown factions keep the generic group icon.
-function C.OppositeIcon(faction)
-    if faction=='Horde'then return C.icons.alliance end
-    if faction=='Alliance'then return C.icons.horde end
-    return'Interface\\Icons\\INV_Misc_GroupLooking'
-end
 function C.SetIcon(icon,c)
     local coords=c.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[c.classFile]
     if c.classFile and setAtlas(icon.texture,'groupfinder-icon-class-'..c.classFile:lower())then return end
     icon.texture:SetTexCoord(0,1,0,1)
     if coords then icon.texture:SetTexture('Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES');icon.texture:SetTexCoord(unpack(coords))
-    else icon.texture:SetTexture(c.kind=='XFACTION'and C.OppositeIcon(c.target)or C.icons[c.slot]or C.icons[c.kind]or'Interface\\Icons\\INV_Misc_GroupLooking')end
+    else icon.texture:SetTexture(C.icons[c.slot]or C.icons[c.kind]or'Interface\\Icons\\INV_Misc_GroupLooking')end
 end
 local CLASS_TEXTURE='Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES'
 -- The atlas of a known race, if this client really has it. Unknown means no race icon, never a guess.

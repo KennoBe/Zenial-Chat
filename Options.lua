@@ -194,49 +194,6 @@ local function channelList(form)
             for i=count+1,#frame.checks do frame.checks[i]:Hide()end
         end})
 end
-local function calibrationButtons(form)
-    local function notice(de,en)U.Notice(Z.L(de,en))end
-    local C=Z.Calibration
-    form:Buttons({anchor='calibrationActions',
-        {text=t('Probe senden','Send probe'),onClick=function()
-            local ok,code=C.SendNextProbe()
-            if ok then notice('Probe gesendet.','Probe sent.')
-            elseif code=='done'then C.ResetSender();notice('Alle Proben gesendet. Der nächste Klick beginnt von vorn.','All probes sent. The next click starts over.')
-            else notice('Probe konnte nicht gesendet werden.','The probe could not be sent.')end
-            U.RefreshSettings()
-        end},
-        {text=t('Zuhören (Ziel)','Listen (target)'),onClick=function()
-            if C.ListenTarget(false)then notice('Höre dem Ziel zu (10 Minuten).','Listening to the target (10 minutes).')
-            else notice('Wähle zuerst einen Spieler als Ziel.','Target a player first.')end
-        end},
-        {text=t('Ergebnis exportieren','Export result'),onClick=function()
-            local code=C.ExportCode()
-            if code then U.ShowCopy(code,Z.L('Kalibrierung für den Sender · Strg+C','Calibration for the sender · Ctrl+C'))
-            else notice('Noch kein Ergebnis.','No result yet.')end
-        end},
-        {text=t('Code importieren','Import code'),onClick=function()
-            U.Prompt(Z.L('Kalibrierungscode einfügen · Enter','Paste calibration code · Enter'),'',function(value)
-                local ok=C.Import(value)
-                notice(ok and'Tabelle importiert.'or'Der Code ist ungültig.',ok and'Table imported.'or'The code is invalid.')
-                U.RefreshSettings()
-            end)
-        end},
-        {text=t('Wortprobe senden','Send word probe'),onClick=function()
-            local ok,code=C.SendNextWordProbe()
-            if ok then notice('Wortprobe gesendet.','Word probe sent.')
-            elseif code=='done'then C.ResetSender();notice('Alle Wortproben gesendet. Der nächste Klick beginnt von vorn.','All word probes sent. The next click starts over.')
-            else notice('Wortprobe konnte nicht gesendet werden.','The word probe could not be sent.')end
-        end},
-        {text=t('Wortproben zuhören (Ziel)','Listen for word probes (target)'),onClick=function()
-            if C.ListenTarget(true)then notice('Höre dem Ziel zu (10 Minuten).','Listening to the target (10 minutes).')
-            else notice('Wähle zuerst einen Spieler als Ziel.','Target a player first.')end
-        end},
-        {text=t('Wortproben-Ergebnis exportieren','Export word probe result'),onClick=function()
-            local text=C.ExportWords()
-            if text then U.ShowCopy(text,Z.L('Wortpaare für GarbleData.lua · Strg+C','Word pairs for GarbleData.lua · Ctrl+C'),true)
-            else notice('Noch kein Ergebnis.','No result yet.')end
-        end}})
-end
 function builders.behavior(page,view)
     local form=newForm(page,view)
     form:Card(t('Eingabe & Fenster','Input & window'))
@@ -253,16 +210,6 @@ function builders.behavior(page,view)
     channelList(form)
     note(form,'Noch keine beigetretenen Kanäle verfügbar.','No joined channels available yet.',{anchor='noChannels',
         visible=function()return Z.store.settings.publicChannels and#Z.adapter:JoinedChannels()==0 end})
-    -- Absent while a running client has not yet picked up the new TOC files (update without restart).
-    if Z.Calibration then
-        form:Card(t('Kalibrierung','Calibration'))
-        note(form,'Für Spieler der anderen Fraktion: Ein Mitspieler dieser Fraktion mit Zenial Chat steht in Sagen-Reichweite. Jeder Klick sendet genau eine Zeile.','For the other faction: a player of that faction with Zenial Chat stands within say range. Each click sends exactly one line.')
-        form:Note({anchor='calibrationStatus',text=function()return(Z.Calibration.StatusText(Z.Calibration.OwnLanguageId()))end})
-        calibrationButtons(form)
-    end
-    form:Card(t('Übersetzungshinweis','Translation hint'))
-    toggle(form,'xfChatHint','Übersetzungshinweis im Chat anzeigen','Show translation hint in chat')
-    note(form,'Der Hinweis erscheint erst, wenn die Client-Unterstützung bestätigt ist.','The hint appears only once client support has been confirmed.')
 end
 -- One notification group: how it announces itself, whether it plays a sound, and which one. Wide: one line;
 -- narrow: the name above the three controls.
@@ -335,7 +282,7 @@ function builders.notifications(page,view)
     note(form,'Stummgeschaltete Gespräche behalten ihren Ungelesen-Zähler, spielen aber keinen Ton und zeigen keinen Hinweis.','Muted conversations keep unread counts, but do not play a sound or show a notification.')
     note(form,'Der Client spielt bei Flüstern und Schlachtzugswarnungen selbst einen Ton. Ein Ton hier kommt zusätzlich hinzu; pro Sekunde spielt Zenial Chat höchstens einen.','The client plays its own sound for whispers and raid warnings. A sound here comes on top; Zenial Chat plays at most one per second.')
     local isWide=matrixHead(form)
-    for _,group in ipairs({{'whispers','Flüstern','Whispers'},{'bnet','Battle.net','Battle.net'},{'guild','Gilde & Offizier','Guild & officer'},{'groups','Gruppen','Groups'},{'raidWarning','Schlachtzugswarnungen','Raid warnings'},{'channels','Öffentliche Kanäle','Public channels'},{'opposite','Gegnerische Fraktion','Opposite faction'},{'mentions','Erwähnungen','Mentions'}})do
+    for _,group in ipairs({{'whispers','Flüstern','Whispers'},{'bnet','Battle.net','Battle.net'},{'guild','Gilde & Offizier','Guild & officer'},{'groups','Gruppen','Groups'},{'raidWarning','Schlachtzugswarnungen','Raid warnings'},{'channels','Öffentliche Kanäle','Public channels'},{'mentions','Erwähnungen','Mentions'}})do
         matrixRow(form,group,isWide)
     end
     -- Keywords besides the character name; the field takes a comma separated list, the store keeps it cleaned up.

@@ -2,11 +2,11 @@ local _,Z=...
 local U={rows={},headers={},listScroll=0,dirty=false,settingsPage='appearance'};Z.UI=U
 local function selected()return Z.store and Z.store:Get(Z.store.db.ui.selected)end
 local function textTime(at)return Z.Format.Stamp('%H:%M',at or 0)end
-local titles={guild={'Gilde','Guild'},groups={'Gruppen','Groups'},people={'Direktnachrichten','Direct messages'},channels={'Kanäle','Channels'},opposite={'Gegnerische Fraktion','Opposite faction'}}
+local titles={guild={'Gilde','Guild'},groups={'Gruppen','Groups'},people={'Direktnachrichten','Direct messages'},channels={'Kanäle','Channels'}}
 local function caption(group)local a=titles[group]or{'Gespräche','Conversations'};return Z.L(a[1],a[2])end
 -- The adapter decides what the current view lists and what may be written (Adapter:Access).
 function U.ListFilter(c)return not Z.adapter or Z.adapter:Listed(c)end
-local function access(c)if not Z.adapter then return true,c~=nil and c.kind~='XFACTION'end;return Z.adapter:Access(c)end
+local function access(c)if not Z.adapter then return true,c~=nil end;return Z.adapter:Access(c)end
 local function writable(c)local _,write=access(c);return c~=nil and write==true end
 local function presenceOf(c)
     local p=Z.adapter and Z.adapter.presence
@@ -416,7 +416,6 @@ function U.ConversationMenu(anchor,c)
         end},
         {text=c.notify=='always'and Z.L('Hinweise: nach Chatart','Alerts: by chat type')or Z.L('Hinweise: immer','Alerts: always'),run=function()Z.store:SetNotify(c.key,c.notify~='always'and'always'or nil)end},
         {text=Z.L('Verlauf exportieren …','Export history …'),run=function()U.ExportConversation(c)end},
-        {text=Z.L('Phrasen für die Gegenfraktion','Phrases for the other faction'),run=function()if Z.Opposite then Z.Opposite.OpenPhrases()end end},
     })
 end
 -- Addons have no clipboard access: copying means the selected text in the copy window plus Ctrl+C.
@@ -445,7 +444,7 @@ function U.MessageMenu(anchor,msg)
     end
     -- Character actions only for a real character name; a Battle.net account has its own native menu.
     if name~=''and not msg.outgoing and c.kind~='BN_WHISPER'then
-        if c.kind~='WHISPER'and c.kind~='XFACTION'then add(Z.L('Anflüstern','Whisper'),function()U.OpenWhisper(name)end)end
+        if c.kind~='WHISPER'then add(Z.L('Anflüstern','Whisper'),function()U.OpenWhisper(name)end)end
         local invite=C_PartyInfo and C_PartyInfo.InviteUnit
         if type(invite)=='function'then add(Z.L('In Gruppe einladen','Invite to group'),function()Z.Call(invite,name)end)end
     end
@@ -759,17 +758,15 @@ function U.Refresh()
     U.presenceDot:SetShown(person);if person then paintDot(U.presenceDot,state)end
     Z.ChatTheme.Place(U.channelDetail,person and 80 or 66,36,(U.contentWidth or 400)-114-(person and 14 or 0),18,U.chatPanel)
     Z.ChatTheme.SetIcon(U.channelIcon,c or{kind='COMMUNITY'})
-    -- The opposite-faction conversation is read-only: a phrase button replaces the input. An archived guild
-    -- chat or a chat without the right to write shows a quiet note instead; the adapter refuses as well.
-    local phrase=c~=nil and c.kind=='XFACTION'
+    -- An archived guild chat or a chat without the right to write shows a quiet note instead; the adapter refuses as well.
     local canWrite=c~=nil and writable(c)
     if canWrite then U.input:Enable()else U.input:Disable()end;U.send:SetEnabled(canWrite)
     if not canWrite then U.input:ClearFocus()end
     local _,_,why=access(c)
-    local note=c~=nil and not phrase and not canWrite and Z.adapter and Z.adapter:ReadOnlyText(why)or nil
+    local note=c~=nil and not canWrite and Z.adapter and Z.adapter:ReadOnlyText(why)or nil
     U.readOnlyNote:SetText(note or'');U.readOnlyNote:SetShown(note~=nil)
-    U.inputBackground:SetShown(not phrase and not note);U.send:SetShown(not phrase and not note);U.reply:SetShown(phrase)
-    U.placeholder:SetShown(not phrase and not note and U.input:GetText()=='')
+    U.inputBackground:SetShown(not note);U.send:SetShown(not note)
+    U.placeholder:SetShown(not note and U.input:GetText()=='')
     U.UpdateCount()
     if U.LayoutQuick then U.LayoutQuick()end
     Z.Transcript.Render(U)
@@ -873,7 +870,7 @@ function U.Layout()
     U.send.label:SetText(U.metrics.iconOnly and''or Z.L('Senden','Send'))
     U.send.label:ClearAllPoints();U.send.label:SetPoint('TOPLEFT',U.send,'TOPLEFT',27,-3);U.send.label:SetPoint('BOTTOMRIGHT',U.send,'BOTTOMRIGHT',-5,3)
     U.send.symbol:ClearAllPoints();U.send.symbol:SetPoint(U.metrics.iconOnly and'CENTER'or'LEFT',U.send,U.metrics.iconOnly and'CENTER'or'LEFT',U.metrics.iconOnly and 0 or 8,0)
-    T.Place(U.reply,10,25,content-30,34,U.composer);T.Place(U.readOnlyNote,10,25,content-30,34,U.composer)
+    T.Place(U.readOnlyNote,10,25,content-30,34,U.composer)
     T.Place(U.inputBackground,10,24,content-sendWidth-38,38+extra,U.composer)
     U.input:SetWidth(content-sendWidth-46);U.input:SetHeight(34+extra)
     T.Place(U.placeholder,12,9,math.max(40,content-sendWidth-70),22,U.inputBackground)
@@ -965,7 +962,6 @@ function U.Build()
     U.input:SetScript('OnEscapePressed',function(self)if complete('ESCAPE')then return end;if self:HasFocus()then self:ClearFocus()else f:Hide()end end)
     U.input:SetScript('OnArrowPressed',function(_,key)if not complete(key)then U.HistoryArrow(key)end end)
     U.send=T.Button(U.composer,'',U.Submit,'primary');T.Glyph(U.send,'chevronRight',16);U.send.tip=Z.L('Nachricht senden · Enter','Send message · Enter')
-    U.reply=T.Button(U.composer,Z.L('Mit Phrase antworten','Reply with a phrase'),function()if Z.Opposite then Z.Opposite.OpenPhrases()end end,'primary');U.reply:Hide()
     U.readOnlyNote=T.Text(U.composer,'',12,false,'muted');U.readOnlyNote:SetJustifyH('CENTER');U.readOnlyNote:Hide()
     U.notice=T.Text(U.chatPanel,'',11,false,'goldBright');U.notice:SetWordWrap(true);U.notice:Hide()
     U.recovery=T.Button(U.chatPanel,Z.L('Fehlgeschlagenen Text wiederherstellen','Restore failed message'),function()U.RestoreRecovery(U.recoveryAttempt)end)
