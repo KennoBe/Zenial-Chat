@@ -244,6 +244,19 @@ function Store.Plain(text)
     return text
 end
 
+-- The game hands out the account name of a Battle.net friend as a token (|K...|k) whose number is assigned anew in every
+-- session: saved, it shows the name of another friend later. Only the BattleTag is kept; Adapter:ApplyAccountNames puts
+-- the current name on the conversation.
+local function isToken(text) return type(text) == 'string' and text:find('|K', 1, true) ~= nil end
+local function dropNameTokens(conversation)
+    local tag = conversation.target
+    if conversation.kind ~= 'BN_WHISPER' or type(tag) ~= 'string' or tag == '' then return end
+    if isToken(conversation.name) then conversation.name = tag end
+    for _, message in ipairs(conversation.messages) do
+        if type(message) == 'table' and not message.outgoing and isToken(message.sender) then message.sender = tag end
+    end
+end
+
 local function indexConversation(self, conversation)
     local index = {}
     local messages = type(conversation.messages) == 'table' and conversation.messages or {}
@@ -305,6 +318,7 @@ function Store.New(db, nowFn)
             if type(conversation.alias) ~= 'string' then conversation.alias = nil end
             if conversation.notify ~= 'always' then conversation.notify = nil end
             conversation.keep = conversation.keep == true or nil
+            dropNameTokens(conversation)
             self._messageIndexes[conversation.key] = {}
             indexConversation(self, conversation)
         else
@@ -343,6 +357,11 @@ function Store.New(db, nowFn)
                 if type(entry.sender) ~= 'string' then entry.sender = nil end
                 if type(entry.conv) ~= 'string' then entry.conv = nil end
                 if type(entry.kind) ~= 'string' then entry.kind = nil end
+                if entry.kind == 'BN_WHISPER' then
+                    local partner = self.conversations[entry.key]; partner = partner and partner.target
+                    if isToken(entry.conv) then entry.conv = partner end
+                    if isToken(entry.sender) then entry.sender = partner end
+                end
                 entry.outgoing = entry.outgoing == true or nil
                 bookmarks[#bookmarks + 1] = entry
             end

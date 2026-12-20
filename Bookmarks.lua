@@ -35,8 +35,11 @@ function B.Add(conv,msg)
     if B.Has(key,id)then return true end
     if#list>=B.MAX then return nil,'limit'end
     local sender=msg.outgoing and msg.ownCharacter or msg.sender
+    local label=Z.Format and Z.Format.ConversationLabel(conv)or conv.name
+    -- The account name of a Battle.net friend is valid for this session only.
+    if conv.kind=='BN_WHISPER'and not(type(conv.alias)=='string'and conv.alias~='')then label=conv.target end
     local entry={key=key,id=id,at=tonumber(msg.at)or 0,sender=type(sender)=='string'and sender or nil,
-        outgoing=msg.outgoing==true or nil,text=text,conv=Z.Format and Z.Format.ConversationLabel(conv)or conv.name,
+        outgoing=msg.outgoing==true or nil,text=text,conv=label,
         kind=conv.kind,added=Z.Now()}
     local known=index()
     list[#list+1]=entry

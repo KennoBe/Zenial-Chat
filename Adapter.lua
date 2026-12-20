@@ -22,14 +22,14 @@ local guildKinds={GUILD=true,OFFICER=true}
 -- officer flag that grants the officer channel; there is no separate listen or speak flag.
 A.OFFICER_FLAG=22
 A.events={'PLAYER_ENTERING_WORLD','PLAYER_GUILD_UPDATE','GROUP_ROSTER_UPDATE','CHANNEL_UI_UPDATE','CHANNEL_COUNT_UPDATE',
- 'BN_FRIEND_INFO_CHANGED','BN_FRIEND_ACCOUNT_ONLINE','BN_FRIEND_ACCOUNT_OFFLINE',
+ 'BN_FRIEND_INFO_CHANGED','BN_FRIEND_ACCOUNT_ONLINE','BN_FRIEND_ACCOUNT_OFFLINE','BN_CONNECTED','BN_FRIEND_LIST_SIZE_CHANGED',
  'CHAT_MSG_WHISPER','CHAT_MSG_WHISPER_INFORM','CHAT_MSG_BN_WHISPER','CHAT_MSG_BN_WHISPER_INFORM',
  'CHAT_MSG_GUILD','CHAT_MSG_OFFICER','CHAT_MSG_PARTY','CHAT_MSG_PARTY_LEADER','CHAT_MSG_RAID','CHAT_MSG_RAID_LEADER',
  'CHAT_MSG_INSTANCE_CHAT','CHAT_MSG_INSTANCE_CHAT_LEADER','CHAT_MSG_RAID_WARNING','CHAT_MSG_CHANNEL','CHAT_MSG_SYSTEM',
  'CHAT_MSG_BN_WHISPER_PLAYER_OFFLINE','CHAT_MSG_RESTRICTED','CHAT_MSG_CHANNEL_NOTICE_USER',
  'GUILD_RANKS_UPDATE','GUILD_ROSTER_UPDATE','FRIENDLIST_UPDATE','UNIT_CONNECTION','CAN_LOCAL_WHISPER_TARGET_RESPONSE','PLAYER_REGEN_ENABLED'}
 -- Status-only events: they update the online status and never redraw the whole window.
-A.quiet={BN_FRIEND_INFO_CHANGED=true,BN_FRIEND_ACCOUNT_ONLINE=true,BN_FRIEND_ACCOUNT_OFFLINE=true,GUILD_ROSTER_UPDATE=true,
+A.quiet={BN_CONNECTED=true,BN_FRIEND_LIST_SIZE_CHANGED=true,BN_FRIEND_INFO_CHANGED=true,BN_FRIEND_ACCOUNT_ONLINE=true,BN_FRIEND_ACCOUNT_OFFLINE=true,GUILD_ROSTER_UPDATE=true,
  FRIENDLIST_UPDATE=true,UNIT_CONNECTION=true,CAN_LOCAL_WHISPER_TARGET_RESPONSE=true,PLAYER_REGEN_ENABLED=true}
 function A:Safe(...)
  for i=1,select('#',...)do local v=select(i,...)
@@ -486,6 +486,19 @@ function A:Account(id)
  local tag=self:Text(t.battleTag);if not tag or tag==''then return nil end
  return tag,self:Text(t.accountName)or tag,t
 end
+-- names: folded BattleTag -> account name of this session, or false when the game does not let it be read now. Account
+-- names are valid for one session only (Store dropNameTokens), so every Battle.net conversation takes its name from
+-- here; a person who is no longer a friend is shown with the BattleTag.
+function A:ApplyAccountNames(names)
+ if next(names)==nil then return end -- the list is not loaded yet
+ for key,c in pairs(self.store.conversations)do
+  if c.kind=='BN_WHISPER'and type(c.target)=='string'and c.target~=''then
+   local name=names[Z.Store.Fold(c.target)]
+   if name==nil then name=c.target end
+   if name and name~=c.name then c.name=name;changed('conversation',key)end
+  end
+ end
+end
 -- The list position of a friend is remembered per tag and checked with one call (the id is always read from that
 -- entry); the friend list is only walked when the position no longer matches. A tag that was not found stays
 -- unfound for a few seconds unless the caller asks fresh (sending).
@@ -754,7 +767,7 @@ function A:OnEvent(event,...)
  if shown then return c,shown,false end
  self.serial=self.serial+1;local line=self:Safe(args[11])and args[11]
  local id=line and line~=0 and'chat:'..self:Scope()..':'..self.session..':'..tostring(line)or'local:'..self.session..':'..self.serial
- local row={id=id,at=now(),sender=outgoing and self.me.name or sender,text=text,outgoing=outgoing==true,ownCharacter=outgoing and self.me.name or nil,senderClass=outgoing and self.me.classFile or senderClass,senderGuid=not outgoing and guid and guid:match('^Player%-')and guid or nil,raidWarning=raidWarning or nil}
+ local row={id=id,at=now(),sender=outgoing and self.me.name or kind=='BN_WHISPER'and c.target or sender,text=text,outgoing=outgoing==true,ownCharacter=outgoing and self.me.name or nil,senderClass=outgoing and self.me.classFile or senderClass,senderGuid=not outgoing and guid and guid:match('^Player%-')and guid or nil,raidWarning=raidWarning or nil}
  if not outgoing and mentionKinds[c.kind]and self:Mentions(text)then row.mention=true end
  local msg,added=self.store:Append(c,row,Z.IsVisibleAtEnd and Z.IsVisibleAtEnd(c.key)or false)
  return c,msg,added

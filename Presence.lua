@@ -8,7 +8,7 @@ P.ROSTER_TTL=900     -- the guild roster changes only when the client receives a
 P.PROBE_INTERVAL=60  -- at most one native reachability request per contact and minute
 P.REBUILD_DELAY=1
 local SOURCES={
-    BN_FRIEND_INFO_CHANGED={'bnet'},BN_FRIEND_ACCOUNT_ONLINE={'bnet'},BN_FRIEND_ACCOUNT_OFFLINE={'bnet'},
+    BN_CONNECTED={'bnet'},BN_FRIEND_LIST_SIZE_CHANGED={'bnet'},BN_FRIEND_INFO_CHANGED={'bnet'},BN_FRIEND_ACCOUNT_ONLINE={'bnet'},BN_FRIEND_ACCOUNT_OFFLINE={'bnet'},
     FRIENDLIST_UPDATE={'friends'},GUILD_ROSTER_UPDATE={'guild'},PLAYER_GUILD_UPDATE={'guild'},
     GROUP_ROSTER_UPDATE={'group'},UNIT_CONNECTION={'group'},
     PLAYER_ENTERING_WORLD={'bnet','friends','guild','group'},
@@ -56,11 +56,12 @@ local function count(a,v,limit)if a:Safe(v)and type(v)=='number'and v>0 then ret
 function P:ReadBattleNet()
     local a=self.adapter;local p=a.api;local bn=type(p.C_BattleNet)=='table'and p.C_BattleNet or nil
     if not bn then return end
-    local map={};local wow=a:Text(p.BNET_CLIENT_WOW)or'WoW'
+    local map,names={},{};local wow=a:Text(p.BNET_CLIENT_WOW)or'WoW'
     for i=1,count(a,a:Call(p.BNGetNumFriends),500)do
         local info=a:Table(a:Call(bn.GetFriendAccountInfo,i))
         local tag=info and a:Text(info.battleTag);local game=info and a:Table(info.gameAccountInfo)
         local online=game and flag(a,game.isOnline)
+        if tag and tag~=''then local name=a:Text(info.accountName);names[fold(tag)]=name and name~=''and name or false end
         if tag and tag~=''and online~=nil then map['b:'..fold(tag)]=online and'online'or'offline'end
         -- A friend playing WoW is also online as that character; the absence of it proves nothing.
         if online and a:Text(game.clientProgram)==wow then
@@ -71,6 +72,7 @@ function P:ReadBattleNet()
         end
     end
     self:SetSource('bnet',map)
+    a:ApplyAccountNames(names)
 end
 function P:ReadFriends()
     local a=self.adapter;local f=type(a.api.C_FriendList)=='table'and a.api.C_FriendList or nil

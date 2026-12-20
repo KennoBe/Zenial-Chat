@@ -33,7 +33,7 @@ function F.SenderLabel(conv,msg)
         local own=msg.ownCharacter and F.Name(msg.ownCharacter)
         return Z.L('Du','You')..(own and' · '..own or'')
     end
-    if conv.kind=='BN_WHISPER'then return msg.sender or conv.name end
+    if conv.kind=='BN_WHISPER'then return conv.name or msg.sender end
     return F.Name(msg.sender or conv.name)
 end
 -- Time ---------------------------------------------------------------------------------------
