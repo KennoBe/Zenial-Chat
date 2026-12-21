@@ -125,9 +125,11 @@ local function endHistory()U.historyPos=nil;U.historyDraft=nil end
 function U.Submit()
     local c=selected();if not c or not writable(c)then return end
     local text=U.input:GetText()
-    local ok,err=Z.adapter:Send(c,text)
+    local ok,err,_,_,rest=Z.adapter:Send(c,text)
     if ok then Z.store:AddSent(c.key,text);endHistory();U.input:SetText('');Z.store:SetDraft(c.key,'');U.Notice('');U.RequestRefresh('message',c.key)
     else
+        -- lines before the failed one are sent: only the rest stays in the input
+        if rest then U.input:SetText(rest);Z.store:SetDraft(c.key,rest);U.RequestRefresh('message',c.key)end
         U.Notice(err or Z.L('Nachricht konnte nicht gesendet werden.','Message could not be sent.'))
     end
 end
@@ -267,14 +269,16 @@ function U.InstallHooks()
     U.AttachMenu()
 end
 -- Bytes as the game counts them, the same limit the adapter checks before sending; shown while the input has
--- text or the keyboard.
+-- text or the keyboard. Every line goes out as its own message, so a text of several lines counts its longest line.
 function U.UpdateCount()
     local f=U.inputCount;if not f then return end
     local c=selected();local text=U.input:GetText()or''
     local show=c~=nil and U.inputBackground:IsShown()and(text~=''or U.input:HasFocus())
     f:SetShown(show);if not show then return end
     local max=c.kind=='BN_WHISPER'and 500 or 255
-    f:SetText(#text..'/'..max);f:SetTextColor(Z.ChatTheme.Color(#text>max and'red'or'muted'))
+    local bytes=0
+    for line in(text..'\n'):gmatch('(.-)\r?\n')do if #line>bytes then bytes=#line end end
+    f:SetText(bytes..'/'..max);f:SetTextColor(Z.ChatTheme.Color(bytes>max and'red'or'muted'))
 end
 -- terms (optional) highlights what was searched for in the opened conversation.
 function U.Select(key,messageId,terms)

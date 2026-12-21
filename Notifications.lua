@@ -227,8 +227,9 @@ function N.Submit()
         local who=c.kind=='BN_WHISPER'and c.name or c.target or c.name or''
         showError(f,string.format(Z.L('Senden ist gerade gesperrt. Schreib im Chat /w %s.','Sending is locked right now. Type /w %s in the chat.'),tostring(who)));return
     end
-    local ok,err,id=Z.adapter:Send(c,text)
+    local ok,err,id,_,rest=Z.adapter:Send(c,text)
     if not ok then
+        if rest then f.edit:SetText(rest)end        -- lines before the failed one are sent
         showError(f,Z.L('Nicht gesendet: ','Not sent: ')..tostring(err or''));return
     end
     Z.store:AddSent(c.key,text);Z.store:SetDraft(c.key,'')

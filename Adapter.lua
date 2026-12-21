@@ -611,8 +611,27 @@ function A:DismissRecovery(id)
 end
 -- A contact that looks offline is sent to all the same: the state can be old, and the game answers for sure
 -- (FailAttempt then puts the text back). The fourth return value names a refusal the caller can act on: 'readonly'.
+-- A chat message of the game ends at a line break, so a text of several lines goes out as one message per line,
+-- in order, empty lines left out. When a line cannot be sent, the fifth return value is that line and the ones
+-- after it (the caller puts them back into the input; the lines before it are sent).
 function A:Send(c,text)
  if not c or not self:Text(text)or not text:find('%S')then return false,L('Gib eine Nachricht ein.','Enter a message.')end
+ if not text:find('[\r\n]')then return self:SendLine(c,text)end
+ local lines={}
+ for line in(text..'\n'):gmatch('(.-)\r?\n')do if line:find('%S')then lines[#lines+1]=line end end
+ local max=c.kind=='BN_WHISPER'and 500 or 255
+ for _,line in ipairs(lines)do
+  if #line>max then return false,L('Eine Zeile überschreitet das native Limit ('..max..' Bytes).','A line exceeds the native limit ('..max..' bytes).')end
+ end
+ local first
+ for i,line in ipairs(lines)do
+  local ok,err,id,code=self:SendLine(c,line)
+  if not ok then return false,err,id,code,table.concat(lines,'\n',i)end
+  first=first or id
+ end
+ return true,nil,first
+end
+function A:SendLine(c,text)
  -- The last word on read-only conversations, whatever the window shows.
  if guildKinds[c.kind]then
   local _,write,reason=self:Access(c)
