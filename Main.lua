@@ -11,7 +11,13 @@ end
 local frame=CreateFrame('Frame');Z.eventFrame=frame
 frame:RegisterEvent('ADDON_LOADED');frame:RegisterEvent('PLAYER_LOGIN')
 for _,event in ipairs(Z.Adapter.events or{})do pcall(frame.RegisterEvent,frame,event)end
+-- The game refuses a send of an addon with this event, inside the call itself (Adapter.SendLine).
+for _,event in ipairs({'ADDON_ACTION_BLOCKED','ADDON_ACTION_FORBIDDEN'})do pcall(frame.RegisterEvent,frame,event)end
 frame:SetScript('OnEvent',function(_,event,...)
+    if event=='ADDON_ACTION_BLOCKED'or event=='ADDON_ACTION_FORBIDDEN'then
+        if Z.adapter and Z.Safe((...))and(...)=='ZenialChat'then Z.adapter.blocked=true end
+        return
+    end
     if event=='ADDON_LOADED'then local name=...;if name=='ZenialChat'then Z.Initialize()elseif name=='ZenialCommunity'and Z.CommunityBridge then pcall(Z.CommunityBridge.Connect)end;return end
     if not Z.ready then if event=='PLAYER_LOGIN'then Z.Initialize()else return end end
     if event=='PLAYER_LOGIN'and Z.CommunityBridge then pcall(Z.CommunityBridge.Connect)end

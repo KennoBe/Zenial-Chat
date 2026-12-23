@@ -598,6 +598,15 @@ end
 function A:Locked()
  local info=self.api.C_ChatInfo;return self:Call(type(info)=='table'and info.InChatMessagingLockdown or nil)==true
 end
+-- Why nothing was sent while the game refuses messages of addons, with the command for the chat line (addon code never
+-- fills that line, see Notifications.lua).
+function A:LockedText(c)
+ if c.kind=='WHISPER'or c.kind=='BN_WHISPER'then
+  local who=c.kind=='BN_WHISPER'and c.name or c.target or c.name or''
+  return string.format(L('Senden ist gerade gesperrt. Schreib im Chat /w %s.','Sending is locked right now. Type /w %s in the chat.'),tostring(who))
+ end
+ return L('Senden ist gerade gesperrt. Schreib im normalen Chat.','Sending is locked right now. Use the normal chat.')
+end
 -- 'pending' or 'failed'; nil once confirmed (the echo removes the attempt) or when the id is unknown.
 function A:AttemptState(id)
  for _,a in ipairs(self.attempts)do if a.id==id and(a.state=='pending'or a.state=='failed')then return a.state end end
@@ -632,6 +641,7 @@ function A:Send(c,text)
  return true,nil,first
 end
 function A:SendLine(c,text)
+ if self:Locked()then return false,self:LockedText(c),nil,'locked'end
  -- The last word on read-only conversations, whatever the window shows.
  if guildKinds[c.kind]then
   local _,write,reason=self:Access(c)
@@ -657,7 +667,9 @@ function A:SendLine(c,text)
  local a=self:NewAttempt(c,text);local ok,result
  -- A group conversation sends to the chat of the group the player is in now (party or instance).
  local chatType=groups[c.kind]and self.groupKind or c.kind
+ self.blocked=false
  if c.kind=='BN_WHISPER'then ok,result=pcall(fn,target,text)else ok,result=pcall(fn,text,chatType,nil,target)end
+ if self.blocked then self.blocked=false;a.state='failed';return false,self:LockedText(c),a.id,'locked'end
  if not ok or result==false then a.state='failed';return false,self:Text(result)or L('Senden fehlgeschlagen.','Send failed.'),a.id end
  return true,nil,a.id
 end
