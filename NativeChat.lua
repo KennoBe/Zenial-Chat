@@ -170,11 +170,20 @@ function N.ListTabs()
     end
     return out
 end
+-- The client puts the time directly before the message: like its own formats, these end with a space.
+local STAMPS={off='none',hm='%H:%M ',hms='%H:%M:%S '}
 local function desiredCvars(prefs)
     local out={}
-    if prefs.timestamps~='keep'then out.showTimestamps=({off='none',hm='%H:%M',hms='%H:%M:%S'})[prefs.timestamps]end
+    if prefs.timestamps~='keep'then out.showTimestamps=STAMPS[prefs.timestamps]end
     if prefs.classColors~='keep'then out.chatClassColorOverride=prefs.classColors=='on'and'0'or'1'end
     return out
+end
+-- Up to 0.12.5 the formats were set without the space, a value the client itself never uses. Once per session.
+local function repairStamps()
+    if N.stampsChecked or not C_CVar then return end
+    N.stampsChecked=true
+    local value=Z.Call(C_CVar.GetCVar,'showTimestamps')
+    if Z.Safe(value)and(value=='%H:%M'or value=='%H:%M:%S')then Z.Call(C_CVar.SetCVar,'showTimestamps',value..' ')end
 end
 function N.Preview(mode,options)
     local reason=ready();if reason then return nil,reason end
@@ -272,7 +281,7 @@ function N.Preview(mode,options)
             p.cvars=desiredCvars(p.prefs)
         end
         local cvarNames={showTimestamps=Z.L('Zeitstempel','Timestamps'),chatClassColorOverride=Z.L('Klassenfarben für Namen','Class colors for names')}
-        local cvarValues={showTimestamps={none=Z.L('Aus','Off'),['%H:%M']='HH:MM',['%H:%M:%S']='HH:MM:SS'},
+        local cvarValues={showTimestamps={none=Z.L('Aus','Off'),['%H:%M']='HH:MM',['%H:%M:%S']='HH:MM:SS',[STAMPS.hm]='HH:MM',[STAMPS.hms]='HH:MM:SS'},
             chatClassColorOverride={['0']=Z.L('An','On'),['1']=Z.L('Aus','Off'),['2']=Z.L('je Kanal','per channel')}}
         local function cvarValue(key,value)return cvarValues[key]and cvarValues[key][value]or tostring(value)end
         local function yes(value)return value and Z.L('ja','yes')or Z.L('nein','no')end
@@ -427,6 +436,7 @@ function N.Initialize()
         for _,event in ipairs({'PLAYER_REGEN_ENABLED','UPDATE_CHAT_WINDOWS','UPDATE_FLOATING_CHAT_WINDOWS','PLAYER_ENTERING_WORLD','ADDON_LOADED'})do pcall(frame.RegisterEvent,frame,event)end
         frame:SetScript('OnEvent',function()if Z.ready then N.Initialize()end end)
     end
+    if not N.InCombat()then repairStamps()end
     if not N.InCombat()and FCF_GetChatWindowInfo then N.RefreshAppearance();if Z.NativeChatUnread then Z.NativeChatUnread.Apply()end end
     if Z.TabGroups then pcall(Z.TabGroups.Apply)end
 end
