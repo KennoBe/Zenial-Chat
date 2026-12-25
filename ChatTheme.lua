@@ -4,8 +4,6 @@ local _,Z=...
 -- the sender icons, the class colours of names and the window opacity.
 local T=Z.Theme
 local C={};Z.ChatTheme=C
--- No drop shadow in this addon: the shared one is four strips without corners, which reads as dark bars around the window.
-function T.Shadow(frame)return frame end
 -- Chat colour key -> key of the shared palette (the one place of the mapping).
 -- bubble: message of someone else (raised graphite card); own and selected: warm gold-brown, clearly apart from
 -- the cool graphite of the other bubbles and of the conversation list.
