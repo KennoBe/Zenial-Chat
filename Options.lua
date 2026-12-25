@@ -60,8 +60,10 @@ local function context()
         read=function(key)return Z.store.settings[key]end,write=function(key,value)U.SetSetting(key,value)end,
         changed=function()U.RefreshSettings()end}
 end
+local FORM_MAX=620
 local function newForm(page,view)
-    local form=Form.New(context(),page.content,view.formWidth)
+    -- A wide window does not pull the labels and their controls apart.
+    local form=Form.New(context(),page.content,math.min(FORM_MAX,view.formWidth))
     page.form=form
     page.refresh=function()
         form:Refresh();page.content:SetHeight(math.max(1,form:Height()))
@@ -86,87 +88,92 @@ local function note(form,de,en,extra)
     local spec={text=t(de,en)};for k,v in pairs(extra or{})do spec[k]=v end
     return form:Note(spec)
 end
--- The sample of the appearance page: three lines in the look of the conversation, at the inactive opacity.
-local function previewRow(form)
-    local sample
-    form:Custom({anchor='preview',height=118,
-        build=function(frame,width)
-            local T=Z.ChatTheme
-            local f=T.Frame(frame,'field','border');sample=f;U.optionsLivePreview=f;f.previewOpacity=Z.store.settings.alphaInactive
-            f.title=T.Text(f,Z.L('Vorschau','Preview'),11,true,'goldBright');T.Place(f.title,10,6,220,17,f)
-            f.rows={}
-            for i=1,3 do
-                local row={icon=T.Icon(f,{}),name=T.Text(f,'',11,true),body=T.Text(f,'',10,false,'muted')}
-                row.name:SetWordWrap(false);row.body:SetWordWrap(false);f.rows[i]=row
+-- Messages of the preview: a short and a long one, an answer of the player and an item link.
+local function sampleMessages(kind)
+    local at=Z.Now()-600;local self=Z.adapter and Z.adapter.me or{};local me=self.name
+    local link='|cffa335ee|Hitem:2244|h['..Z.L('Krolklinge','Krol Blade')..']|h|r'
+    if kind=='WHISPER'then return{
+        {id='p1',at=at,sender='Mira',senderClass='PRIEST',text=Z.L('Bist du heute Abend dabei?','Are you in tonight?')},
+        {id='p2',at=at+60,sender=me or'',senderClass=self.classFile,ownCharacter=me,outgoing=true,text=Z.L('Ja, ab acht.','Yes, from eight.')},
+    }end
+    return{
+        {id='p3',at=at,sender='Liora',senderClass='MAGE',text=Z.L('Im Auktionshaus liegt ','There is a ')..link..Z.L('. Braucht die noch jemand für den Raid heute Abend, bevor sie weg ist?',' in the auction house. Does anyone still need it for the raid tonight before it is gone?')},
+        {id='p4',at=at+30,sender='Liora',senderClass='MAGE',text=Z.L('Sofortkauf 90 Gold.','Buyout 90 gold.')},
+        {id='p5',at=at+90,sender=me or'',senderClass=self.classFile,ownCharacter=me,outgoing=true,text=Z.L('Die nehme ich.','I will take it.')},
+    }
+end
+-- Preview drawn by the transcript itself, so every choice looks here as it will in the conversation.
+local function previewRow(form,kinds,inactive)
+    local height=60
+    form:Custom({anchor='preview',height=function()return height+8 end,
+        build=function(frame)
+            local T=Z.ChatTheme;local f=T.Frame(frame,'field','border');frame.sample=f;f.parts={}
+            if inactive then U.optionsLivePreview=f end
+            for i,kind in ipairs(kinds)do
+                local guild=kind=='GUILD'
+                local part={host={},conv={key='preview:'..kind,kind=kind,name=guild and Z.L('Gilde','Guild')or'Mira'},messages=sampleMessages(kind)}
+                part.title=T.Text(f,guild and Z.L('Gilde','Guild')or Z.L('Flüstern','Whisper'),11,true,'goldBright')
+                part.canvas=CreateFrame('Frame',nil,f);f.parts[i]=part
             end
-            T.Place(f,0,4,width,110,frame)
         end,
         refresh=function(frame,width)
-            local T=Z.ChatTheme;local f=sample
-            T.Place(f,0,4,width,110,frame);f.previewOpacity=Z.store.settings.alphaInactive
-            local c=selectedConversation();local messages=c and c.messages or{}
-            for i,row in ipairs(f.rows)do
-                local message=messages[math.max(1,#messages-3+i)]
-                T.Place(row.icon,9,26+(i-1)*27,21,21,f);T.Place(row.name,38,23+(i-1)*27,math.max(40,width-48),16,f);T.Place(row.body,38,37+(i-1)*27,math.max(40,width-48),15,f)
-                row.name:SetText(message and(message.outgoing and Z.L('Du','You')or message.sender)or Z.L('Kontakt','Contact'))
-                row.body:SetText(message and Z.Plain(message.text)or Z.L('So sieht dein Gespräch aus.','This is your conversation preview.'))
-                T.NameColor(row.name,message and message.senderClass);T.SetIcon(row.icon,{kind='WHISPER',classFile=message and message.senderClass})
+            local T=Z.ChatTheme;local f=frame.sample;local y=8
+            if inactive then f.previewOpacity=Z.store.settings.alphaInactive end
+            for _,part in ipairs(f.parts)do
+                T.Place(part.title,10,y,width-20,16,f);y=y+18
+                T.Place(part.canvas,8,y,width-16,10,f)
+                local used=Z.Transcript.Sample(part.host,part.canvas,part.conv,part.messages,width-16)
+                part.canvas:SetHeight(used);y=y+used+8
             end
+            height=y;T.Place(f,0,4,width,height,frame)
         end})
 end
 local builders={}
 function builders.appearance(page,view)
     local form=newForm(page,view)
     form:Card(t('Darstellung','Appearance'))
-    slider(form,'alphaActive','Hintergrund aktiv','Active background',0,1,.01,percent)
+    slider(form,'alphaActive','Hintergrund aktiv','Active background',0,1,.01,percent,{tip=t('Schrift und Symbole bleiben gut lesbar.','Text and icons stay fully legible.')})
     slider(form,'alphaInactive','Hintergrund inaktiv','Inactive background',0,1,.01,percent)
-    note(form,'Schrift und Symbole bleiben gut lesbar.','Text and icons stay fully legible.')
-    previewRow(form)
+    previewRow(form,{'GUILD'},true)
     form:Card(t('Größe & Lesbarkeit','Size & readability'))
     slider(form,'scale','UI-Skalierung','UI scale',.75,1.5,.05,percent)
     slider(form,'fontSize','Schriftgröße','Font size',12,20,1,whole)
-    choice(form,'sidebar','Seitenleiste','Sidebar',{{'auto',Z.L('Automatisch','Automatic')},{'names',Z.L('Namen','Names')},{'icons',Z.L('Symbole','Icons')}})
-    note(form,'Bei wenig Platz entfallen zuerst Vorschauen, danach Namen.','At smaller widths, previews hide first, then names.')
+    choice(form,'sidebar','Seitenleiste','Sidebar',{{'auto',Z.L('Automatisch','Automatic')},{'names',Z.L('Namen','Names')},{'icons',Z.L('Symbole','Icons')}},{tip=t('Bei wenig Platz entfallen zuerst Vorschauen, danach Namen.','At smaller widths, previews hide first, then names.')})
     toggle(form,'previews','Nachrichtenvorschau anzeigen','Show last-message previews')
     toggle(form,'sidebarCompact','Kompakte Seitenleiste','Compact sidebar')
     toggle(form,'hideOtherGroups','Gruppen-Chats anderer Charaktere ausblenden','Hide group chats of other characters')
-    choice(form,'channelLabels','Kanal- und Gruppennamen','Channel and group names',{{'full',Z.L('Vollständig','Full')},{'short',Z.L('Kurz (Gilde: G, Schlachtzug: SZ)','Short (Guild: G, Raid: R)')},{'number',Z.L('Kanalnummer','Channel number')}})
-    note(form,'Eigene Anzeigenamen vergibst du im Gesprächsmenü •••. Die Kanalnummer gilt nur für Kanäle, Gruppen zeigen dort ihr Kürzel.','Set your own display names in the ••• conversation menu. The number applies to channels only; groups show their short name.')
+    choice(form,'channelLabels','Kanal- und Gruppennamen','Channel and group names',{{'full',Z.L('Vollständig','Full')},{'short',Z.L('Kurz (Gilde: G, Schlachtzug: SZ)','Short (Guild: G, Raid: R)')},{'number',Z.L('Kanalnummer','Channel number')}},{tip=t('Eigene Anzeigenamen vergibst du im Gesprächsmenü •••. Die Kanalnummer gilt nur für Kanäle, Gruppen zeigen dort ihr Kürzel.','Set your own display names in the ••• conversation menu. The number applies to channels only; groups show their short name.')})
     form:Card(t('Fenster','Window'))
     toggle(form,'locked','Position und Größe sperren','Lock position and size')
     form:Buttons({anchor='resetGeometry',{text=t('Position und Größe zurücksetzen','Reset position and size'),onClick=function()U.ResetGeometry();U.RefreshSettings()end}})
     toggle(form,'minimapHidden','Minimap-Icon ausblenden','Hide minimap icon',{onChange=function()U.ApplyMinimapVisibility()end})
     form:Card(t('Ausblenden','Fading'))
-    toggle(form,'fadeEnabled','Fenster bei Inaktivität ausblenden','Fade the window when idle')
+    toggle(form,'fadeEnabled','Fenster bei Inaktivität ausblenden','Fade the window when idle',{tip=t('Überfahren, Tippen oder eine neue Nachricht blenden das Fenster wieder ein.','Hovering, typing or a new message bring the window back.')})
     slider(form,'fadeAfter','Ausblenden nach','Fade after',5,300,5,seconds)
     slider(form,'fadeAlpha','Sichtbarkeit danach','Visibility afterwards',0,1,.05,percent)
-    note(form,'Überfahren, Tippen oder eine neue Nachricht blenden das Fenster wieder ein.','Hovering, typing or a new message bring the window back.')
 end
 function builders.messages(page,view)
     local form=newForm(page,view)
-    form:Card(t('Namen','Names'))
-    choice(form,'nameFormat','Namensformat','Name format',{{'full',Z.L('Vorname Nachname','First Last')},{'first',Z.L('Nur Vorname','First name only')},{'last',Z.L('Nur Nachname','Last name only')},{'initialLast',Z.L('V. Nachname','F. Last')},{'firstInitial',Z.L('Vorname N.','First L.')},{'initials',Z.L('Initialen','Initials')}})
-    note(form,'Gilt nur für Charaktere mit genau Vor- und Nachname. Andere Namen und Battle.net-Konten bleiben vollständig. Beim Überfahren steht immer der ganze Name da.','Applies only to characters with exactly a first and a last name. Other names and Battle.net accounts stay complete. Hovering always shows the whole name.')
-    toggle(form,'classColors','Klassenfarben für Namen','Class colors for names')
-    form:Card(t('Symbole','Icons'))
-    choice(form,'senderIcon','Symbol neben Nachrichten','Icon next to messages',{{'class',Z.L('Klasse','Class')},{'race',Z.L('Rasse','Race')},{'none',Z.L('Keines','None')}})
-    choice(form,'raceIconQuality','Rassensymbole','Race icons',{{'hd',Z.L('Hohe Auflösung','High resolution')},{'sd',Z.L('Standard','Standard')}})
-    slider(form,'iconSize','Symbolgröße','Icon size',16,48,2,whole)
-    note(form,'Die Rasse ist erst nach einer neuen Nachricht der Person bekannt. Bis dahin steht dort die Klasse, ist auch die unbekannt, das Chat-Symbol.','A race is known only after a new message from that person. Until then the class is shown and, if that is unknown too, the chat icon.')
-    form:Card(t('Zeit','Time'))
-    choice(form,'timeFormat','Zeitstempel','Timestamps',{{'hm','14:05'},{'hms','14:05:30'},{'date','06.11.2026 14:05'},{'relative',Z.L('Heute 14:05','Today 14:05')},{'off',Z.L('Aus','Off')}})
-    choice(form,'timeZone','Uhrzeit','Clock',{{'local',Z.L('Lokale Zeit','Local time')},{'server',Z.L('Serverzeit','Server time')}})
-    note(form,'Die Serverzeit gilt mit dem heutigen Abstand auch für ältere Nachrichten; über eine Zeitumstellung hinweg kann sie um eine Stunde abweichen. Überfahren zeigt Datum und Sekunden, Shift-Klick zitiert.','Server time applies today\'s offset to older messages too, so across a clock change it can be off by an hour. Hovering shows date and seconds, shift-click quotes.')
-    toggle(form,'dateSeparators','Datumstrenner anzeigen','Show date separators')
     form:Card(t('Layout','Layout'))
-    choice(form,'layoutStyle','Nachrichtenlayout','Message layout',{{'bubbles',Z.L('Sprechblasen','Bubbles')},{'compact',Z.L('Kompakt','Compact')},{'classic',Z.L('Klassische Liste','Classic list')}})
+    choice(form,'layoutStyle','Nachrichtenlayout','Message layout',{{'zenial','Zenial'},{'bubbles',Z.L('Sprechblasen','Bubbles')},{'compact',Z.L('Kompakt','Compact')},{'classic',Z.L('Klassische Liste','Classic list')}},{tip=t('Zenial zeigt Flüstern als Dialog und alle anderen Gespräche als Zeilen.','Zenial shows whispers as a dialogue and every other conversation as lines.')})
     toggle(form,'groupMessages','Aufeinanderfolgende Nachrichten gruppieren','Group consecutive messages')
     choice(form,'fontFace','Schriftart','Font',{{'noto','Noto Sans'},{'friz','Friz Quadrata'},{'arial','Arial Narrow'},{'morpheus','Morpheus'},{'skurri','Skurri'}})
     choice(form,'fontOutline','Textkontur','Text outline',{{'none',Z.L('Keine','None')},{'OUTLINE',Z.L('Dünn','Thin')},{'THICKOUTLINE',Z.L('Dick','Thick')}})
     slider(form,'lineSpacing','Zeilenabstand','Line spacing',0,8,1,whole)
+    previewRow(form,{'WHISPER','GUILD'})
+    form:Card(t('Namen','Names'))
+    choice(form,'nameFormat','Namensformat','Name format',{{'full',Z.L('Vorname Nachname','First Last')},{'first',Z.L('Nur Vorname','First name only')},{'last',Z.L('Nur Nachname','Last name only')},{'initialLast',Z.L('V. Nachname','F. Last')},{'firstInitial',Z.L('Vorname N.','First L.')},{'initials',Z.L('Initialen','Initials')}},{tip=t('Gilt nur für Charaktere mit genau Vor- und Nachname. Andere Namen und Battle.net-Konten bleiben vollständig. Beim Überfahren steht immer der ganze Name da.','Applies only to characters with exactly a first and a last name. Other names and Battle.net accounts stay complete. Hovering always shows the whole name.')})
+    toggle(form,'classColors','Klassenfarben für Namen','Class colors for names')
+    form:Card(t('Symbole','Icons'))
+    choice(form,'senderIcon','Symbol neben Nachrichten','Icon next to messages',{{'class',Z.L('Klasse','Class')},{'race',Z.L('Rasse','Race')},{'none',Z.L('Keines','None')}},{tip=t('Die Rasse ist erst nach einer neuen Nachricht der Person bekannt. Bis dahin steht dort die Klasse, ist auch die unbekannt, das Chat-Symbol.','A race is known only after a new message from that person. Until then the class is shown and, if that is unknown too, the chat icon.')})
+    choice(form,'raceIconQuality','Rassensymbole','Race icons',{{'hd',Z.L('Hohe Auflösung','High resolution')},{'sd',Z.L('Standard','Standard')}})
+    slider(form,'iconSize','Symbolgröße','Icon size',16,48,2,whole)
+    form:Card(t('Zeit','Time'))
+    choice(form,'timeFormat','Zeitstempel','Timestamps',{{'hm','14:05'},{'hms','14:05:30'},{'date','06.11.2026 14:05'},{'relative',Z.L('Heute 14:05','Today 14:05')},{'off',Z.L('Aus','Off')}})
+    choice(form,'timeZone','Uhrzeit','Clock',{{'local',Z.L('Lokale Zeit','Local time')},{'server',Z.L('Serverzeit','Server time')}},{tip=t('Die Serverzeit gilt mit dem heutigen Abstand auch für ältere Nachrichten; über eine Zeitumstellung hinweg kann sie um eine Stunde abweichen. Überfahren zeigt Datum und Sekunden, Shift-Klick zitiert.','Server time applies today\'s offset to older messages too, so across a clock change it can be off by an hour. Hovering shows date and seconds, shift-click quotes.')})
+    toggle(form,'dateSeparators','Datumstrenner anzeigen','Show date separators')
     form:Card(t('Links & Zitate','Links & quotes'))
-    toggle(form,'urlLinks','Webadressen erkennen','Detect web addresses')
-    note(form,'Ein Klick zeigt die Adresse zum Kopieren. Addons können keinen Browser öffnen.','A click shows the address for copying. Addons cannot open a browser.')
+    toggle(form,'urlLinks','Webadressen erkennen','Detect web addresses',{tip=t('Ein Klick zeigt die Adresse zum Kopieren. Addons können keinen Browser öffnen.','A click shows the address for copying. Addons cannot open a browser.')})
     choice(form,'quoteFormat','Zitat-Format','Quote format',{{'text',Z.L('Nur Text','Text only')},{'sender',Z.L('Mit Absender','With sender')},{'time',Z.L('Mit Absender und Zeit','With sender and time')}})
 end
 -- One checkbox per joined channel; the list follows the channels the player has joined right now.
@@ -212,8 +219,9 @@ function builders.behavior(page,view)
         visible=function()return Z.store.settings.publicChannels and#Z.adapter:JoinedChannels()==0 end})
 end
 -- One notification group: how it announces itself, whether it plays a sound, and which one. Wide: one line;
--- narrow: the name above the three controls.
+-- narrow: the name, the notice and the sound below each other.
 local MATRIX_WIDE=520
+local SOUND_TIP=t('Der Client spielt bei Flüstern und Schlachtzugswarnungen selbst einen Ton. Ein Ton hier kommt zusätzlich hinzu; pro Sekunde spielt Zenial Chat höchstens einen.','The client plays its own sound for whispers and raid warnings. A sound here comes on top; Zenial Chat plays at most one per second.')
 local function matrixHead(form)
     local wide=true
     form:Custom({anchor='matrixHead',height=function()return wide and 24 or 1 end,
@@ -224,7 +232,7 @@ local function matrixHead(form)
         end,
         refresh=function(frame,width)
             wide=width>=MATRIX_WIDE;local T=Z.ChatTheme
-            local x0=math.min(180,width*.34);local noticeW=math.floor((width-x0)*.42);local soundX=x0+noticeW+10;local kitX=soundX+66
+            local x0=math.min(160,width*.34);local noticeW=math.floor((width-x0)*.46);local soundX=x0+noticeW+10;local kitX=soundX+66
             T.Place(frame.h1,x0,5,noticeW,16,frame);T.Place(frame.h2,soundX,5,60,16,frame);T.Place(frame.h3,kitX,5,math.max(40,width-kitX),16,frame)
             for _,h in ipairs({frame.h1,frame.h2,frame.h3})do h:SetShown(wide)end
         end})
@@ -236,7 +244,7 @@ local function matrixRow(form,group,isWide)
     local function pref()return s.notifications[key]end
     local notices={{'off',Z.L('Kein Hinweis','No notice')},{'small',Z.L('Kleiner Hinweis','Small notice')}}
     if canReply then notices[3]={'reply',Z.L('Hinweis mit Antwortfeld','Notice with reply field')}end
-    form:Custom({anchor='matrix:'..key,height=function()return wide and 40 or 66 end,
+    form:Custom({anchor='matrix:'..key,tip=SOUND_TIP,height=function()return wide and 40 or 98 end,
         build=function(frame)
             local T=Z.ChatTheme
             frame.label=T.Text(frame,label,12,false,'text');frame.label:SetWordWrap(true)
@@ -252,6 +260,7 @@ local function matrixRow(form,group,isWide)
                 end})
             frame.check=CreateFrame('CheckButton',nil,frame,'UICheckButtonTemplate');frame.check:SetSize(24,24);Z.Theme.StyleCheckbox(frame.check)
             frame.check:SetScript('OnClick',function(self)pref().sound=self:GetChecked()==true end)
+            Form.Tooltip(frame.check,Z.L('Ton','Sound'),tr(SOUND_TIP))
             frame.checkLabel=T.Text(frame,Z.L('Ton','Sound'),12,false,'text')
             frame.kit=Form.Dropdown(frame,{width=150,options=soundChoices,tr=tr,translate=false,placeholder=Z.L('Auswählen …','Choose …'),
                 get=function()return Z.Notifications.KitName(key,pref())end,
@@ -262,17 +271,16 @@ local function matrixRow(form,group,isWide)
             frame.label:SetText(label)
             frame.check:SetChecked(pref().sound==true);frame.notice:Refresh();frame.kit:Refresh()
             if wide then
-                local x0=math.min(180,width*.34);local noticeW=math.floor((width-x0)*.42);local soundX=x0+noticeW+10;local kitX=soundX+66
+                local x0=math.min(160,width*.34);local noticeW=math.floor((width-x0)*.46);local soundX=x0+noticeW+10;local kitX=soundX+66
                 T.Place(frame.label,0,10,x0-10,24,frame)
                 frame.notice:ClearAllPoints();frame.notice:SetPoint('TOPLEFT',frame,'TOPLEFT',x0,-6);frame.notice:SetSize(noticeW,26)
                 frame.check:ClearAllPoints();frame.check:SetPoint('TOPLEFT',frame,'TOPLEFT',soundX,-7);frame.checkLabel:Hide()
                 frame.kit:ClearAllPoints();frame.kit:SetPoint('TOPLEFT',frame,'TOPLEFT',kitX,-6);frame.kit:SetSize(math.max(60,width-kitX),26)
             else
-                local noticeW=math.floor((width-72)*.5);local kitW=width-72-noticeW
-                T.Place(frame.label,0,4,width,18,frame)
-                frame.notice:ClearAllPoints();frame.notice:SetPoint('TOPLEFT',frame,'TOPLEFT',0,-30);frame.notice:SetSize(noticeW,26)
-                frame.check:ClearAllPoints();frame.check:SetPoint('TOPLEFT',frame,'TOPLEFT',noticeW+8,-31);T.Place(frame.checkLabel,noticeW+36,36,36,18,frame);frame.checkLabel:Show()
-                frame.kit:ClearAllPoints();frame.kit:SetPoint('TOPLEFT',frame,'TOPLEFT',noticeW+72,-30);frame.kit:SetSize(math.max(60,kitW),26)
+                T.Place(frame.label,0,6,width,18,frame)
+                frame.notice:ClearAllPoints();frame.notice:SetPoint('TOPLEFT',frame,'TOPLEFT',0,-28);frame.notice:SetSize(width,26)
+                frame.check:ClearAllPoints();frame.check:SetPoint('TOPLEFT',frame,'TOPLEFT',0,-61);T.Place(frame.checkLabel,30,66,40,18,frame);frame.checkLabel:Show()
+                frame.kit:ClearAllPoints();frame.kit:SetPoint('TOPLEFT',frame,'TOPLEFT',76,-60);frame.kit:SetSize(math.max(60,width-76),26)
             end
         end})
 end
@@ -280,7 +288,6 @@ function builders.notifications(page,view)
     local form=newForm(page,view)
     form:Card(t('Neue Nachrichten','New messages'))
     note(form,'Stummgeschaltete Gespräche behalten ihren Ungelesen-Zähler, spielen aber keinen Ton und zeigen keinen Hinweis.','Muted conversations keep unread counts, but do not play a sound or show a notification.')
-    note(form,'Der Client spielt bei Flüstern und Schlachtzugswarnungen selbst einen Ton. Ein Ton hier kommt zusätzlich hinzu; pro Sekunde spielt Zenial Chat höchstens einen.','The client plays its own sound for whispers and raid warnings. A sound here comes on top; Zenial Chat plays at most one per second.')
     local isWide=matrixHead(form)
     for _,group in ipairs({{'whispers','Flüstern','Whispers'},{'bnet','Battle.net','Battle.net'},{'guild','Gilde & Offizier','Guild & officer'},{'groups','Gruppen','Groups'},{'raidWarning','Schlachtzugswarnungen','Raid warnings'},{'channels','Öffentliche Kanäle','Public channels'},{'mentions','Erwähnungen','Mentions'}})do
         matrixRow(form,group,isWide)

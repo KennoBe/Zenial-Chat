@@ -162,7 +162,7 @@ end
 function U.LayoutSearch()
     if not U.searchPanel then return end
     local T=Z.ChatTheme;local w=U.chatPanel:GetWidth();local h=U.chatPanel:GetHeight()
-    T.Place(U.searchPanel,5,62,w-10,h-68,U.chatPanel)
+    T.Place(U.searchPanel,5,4,w-10,h-10,U.chatPanel)
     local pw=w-10;local ph=h-68
     -- Field, mode buttons and close button share the top row; without the bookmark module the field keeps its room.
     local has=Z.Bookmarks~=nil;local toggleX=pw-40-TOGGLE_WIDTH-6

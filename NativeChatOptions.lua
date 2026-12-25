@@ -53,8 +53,7 @@ function O.Build(form,h)
     form:Card(t('Blizzard Chat','Blizzard Chat'))
     note(form,'Optionaler Assistent für den nativen Chat. Häkchen sind zunächst ein Entwurf; erst die bestätigte Vorschau ändert den Blizzard-Chat.','Optional setup for native chat. Checkboxes are a draft; only the confirmed preview changes Blizzard chat.')
     form:Note({anchor='conflict',text=function()return N.Conflict()or''end})
-    form:Buttons({anchor='setup',{text=t('Chat automatisch einrichten …','Set up chat automatically …'),variant='primary',onClick=function()preview('setup')end}})
-    form:Card(t('Geplante Tab-Aufteilung','Planned tab layout'))
+    form:Card(t('Entwurf · Tab-Aufteilung','Draft · Tab layout'))
     local details={
         general=t('Behält alle bisherigen Nachrichtenarten und Kanäle. Die anderen Tabs sind zusätzliche Ansichten.','Keeps all existing message types and channels. The other tabs are additional views.'),
         guild=t('Gilde und Offizier.','Guild and officer.'),
@@ -64,12 +63,10 @@ function O.Build(form,h)
     }
     for _,d in ipairs(N.definitions)do
         local key=d.key
-        form:Toggle({anchor='tab:'..key,label=t(d.de,d.en),get=function()return options().include[key]end,set=function(v)options().include[key]=v end})
-        form:Note({text=details[key]})
+        form:Toggle({anchor='tab:'..key,label=t(d.de,d.en),tip=details[key],get=function()return options().include[key]end,set=function(v)options().include[key]=v end})
     end
     note(form,'Allgemein bleibt unverändert. Nicht ausgewählte Tabs werden nicht umkonfiguriert.','General stays unchanged. Excluded tabs are not reconfigured.')
-    form:Buttons({anchor='planPreview',{text=t('Vorschau der geplanten Änderungen …','Preview planned changes …'),onClick=function()preview('setup')end}})
-    form:Card(t('Native Tab-Zähler','Native tab counters'))
+    form:Card(t('Entwurf · Tab-Zähler','Draft · Tab counters'))
     check('Ungelesen-Zähler aktivieren','Enable unread counters','unread')
     check('Bei neuen Nachrichten dezent aufleuchten','Flash subtly for new messages','flash')
     note(form,'Eigene und nicht sicher auswertbare Nachrichten werden nicht gezählt. Zähler gelten nur für neue zugestellte Chatzeilen mit lesbarer Nachrichten-ID; sie starten nach /reload bei null.','Own messages and unsafe metadata are not counted. Counters cover newly delivered chat lines with readable message IDs; they restart at zero after /reload.')
@@ -77,10 +74,7 @@ function O.Build(form,h)
         form:Toggle({anchor='counter:'..id,label=string.format(Z.L('Zähler: %s (#%d)','Counter: %s (#%d)'),entry.name,entry.id),
             get=function()return options().unreadTabs[id]~=false end,set=function(v)if v then options().unreadTabs[id]=nil else options().unreadTabs[id]=false end end})
     end
-    form:Card(t('Tab-Gruppen','Tab groups'))
-    form:Toggle({label=t('Tab-Gruppen für herausgezogene Fenster','Tab groups for pulled-out windows'),
-        get=function()local s=Z.TabGroups.State();return not(s and s.off)end,set=function(v)Z.TabGroups.SetEnabled(v)end})
-    form:Card(t('Native Darstellung','Native appearance'))
+    form:Card(t('Entwurf · Darstellung','Draft · Appearance'))
     if N.ZenialUIStyles()then note(form,'Das Aussehen der Chatfenster steuert ZENIAL UI.','ZENIAL UI controls the look of the chat windows.')
     else
         check('Kompakte Tab-Schrift','Compact tab text','compactTabs')
@@ -90,10 +84,15 @@ function O.Build(form,h)
     choice('Zeitstempel','Timestamps','timestamps',{{'keep',Z.L('Unverändert','Keep current')},{'off',Z.L('Aus','Off')},{'hm','HH:MM'},{'hms','HH:MM:SS'}})
     choice('Klassenfarben für Namen','Class colors for names','classColors',{{'keep',Z.L('Unverändert','Keep current')},{'on',Z.L('An','On')},{'off',Z.L('Aus','Off')}})
     note(form,'Zeitstempel und Klassenfarben verwenden native Einstellungen und gelten für den gesamten Blizzard-Chat. Eine native Option für kürzere Kanalpräfixe ist auf Forever nicht belegt; die Formate bleiben unverändert.','Timestamps and class colors use native settings and affect all Blizzard chat. A native shorter-channel-prefix option is not verified on Forever, so formats remain unchanged.')
+    form:Card(t('Vorschau & Übernehmen','Preview & apply'))
+    form:Buttons({anchor='setup',{text=t('Vorschau der geplanten Änderungen …','Preview planned changes …'),variant='primary',onClick=function()preview('setup')end}})
     form:Buttons({anchor='displayPreview',{text=t('Nur Zähler & Darstellung übernehmen …','Apply counters & appearance only …'),onClick=function()preview('display')end}})
     note(form,'Ändert keine Tab-Aufteilung; zeigt vorher die betroffenen Tabs und Einstellungen.','Leaves the tab layout unchanged; lists affected tabs and settings first.')
-    form:Card(t('Sicherung & Wiederherstellung','Backup & restore'))
+    form:Card(t('Rückweg · Sicherung & Wiederherstellung','Way back · Backup & restore'))
     note(form,'Die erste bestätigte Einrichtung sichert die betroffene Ausgangskonfiguration pro Charakter. Weitere Einrichtungen überschreiben diese Sicherung nicht. Chatverlauf ist nicht Bestandteil der Sicherung.','The first confirmed setup saves the affected original configuration per character. Later setups preserve that backup. Chat history is not included.')
     form:Buttons({anchor='restore',{text=t('Standardkonfiguration wiederherstellen …','Restore original configuration …'),onClick=function()preview('restore')end}})
     note(form,'Stellt die gesicherte Konfiguration vor ZENIAL wieder her. Nur vom Assistenten neu angelegte Tabs werden nach Vorschau geschlossen.','Restores the saved configuration from before ZENIAL. Only assistant-created tabs are closed, after preview.')
+    form:Card(t('Tab-Gruppen','Tab groups'))
+    form:Toggle({tip=t('Wirkt sofort und gehört nicht zum Entwurf.','Applies at once and is not part of the draft.'),label=t('Tab-Gruppen für herausgezogene Fenster','Tab groups for pulled-out windows'),
+        get=function()local s=Z.TabGroups.State();return not(s and s.off)end,set=function(v)Z.TabGroups.SetEnabled(v)end})
 end

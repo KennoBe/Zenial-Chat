@@ -31,7 +31,10 @@ local function paintDot(dot,state)
     roundGlyph(dot.fill,state=='online'and'online'or state=='offline'and'muted'or'line',state and 1 or .7)
 end
 function U.Notice(message)
-    U.Build();U.notice:SetText(message or'');U.notice:SetShown(message~=nil and message~='')
+    U.Build();local show=message~=nil and message~=''
+    U.notice:SetText(message or'')
+    -- The line takes its own room above the input: the window is laid out again with the next frame.
+    if U.notice:IsShown()~=show then U.notice:SetShown(show);U.composerPending=true end
 end
 function U.RequestRefresh(reason,key)
     -- A status change redraws only the dots, never the transcript.
@@ -126,7 +129,7 @@ function U.Submit()
     local c=selected();if not c or not writable(c)then return end
     local text=U.input:GetText()
     local ok,err,_,_,rest=Z.adapter:Send(c,text)
-    if ok then Z.store:AddSent(c.key,text);endHistory();U.input:SetText('');Z.store:SetDraft(c.key,'');U.Notice('');U.RequestRefresh('message',c.key)
+    if ok then Z.store:AddSent(c.key,text);endHistory();U.unreadFrom=nil;U.indexDirty=true;U.indexFull=true;U.input:SetText('');Z.store:SetDraft(c.key,'');U.Notice('');U.RequestRefresh('message',c.key)
     else
         -- lines before the failed one are sent: only the rest stays in the input
         if rest then U.input:SetText(rest);Z.store:SetDraft(c.key,rest);U.RequestRefresh('message',c.key)end
@@ -268,16 +271,16 @@ function U.InstallHooks()
     hook(util,'ChatFrameUtil','SendBNetTell',onBNetTell);hook(_G,'_G','ChatFrame_SendBNetTell',onBNetTell)
     U.AttachMenu()
 end
--- Bytes as the game counts them, the same limit the adapter checks before sending; shown while the input has
--- text or the keyboard. Every line goes out as its own message, so a text of several lines counts its longest line.
+-- Bytes as the game counts them, the same limit the adapter checks before sending; shown once a text gets near the
+-- limit. Every line goes out as its own message, so a text of several lines counts its longest line.
 function U.UpdateCount()
     local f=U.inputCount;if not f then return end
     local c=selected();local text=U.input:GetText()or''
-    local show=c~=nil and U.inputBackground:IsShown()and(text~=''or U.input:HasFocus())
-    f:SetShown(show);if not show then return end
-    local max=c.kind=='BN_WHISPER'and 500 or 255
+    local max=c and c.kind=='BN_WHISPER'and 500 or 255
     local bytes=0
     for line in(text..'\n'):gmatch('(.-)\r?\n')do if #line>bytes then bytes=#line end end
+    local show=c~=nil and U.inputBackground:IsShown()and bytes>=max*.8
+    f:SetShown(show);if not show then return end
     f:SetText(bytes..'/'..max);f:SetTextColor(Z.ChatTheme.Color(bytes>max and'red'or'muted'))
 end
 -- terms (optional) highlights what was searched for in the opened conversation.
@@ -298,6 +301,8 @@ function U.Select(key,messageId,terms)
     if old and old.key~=key then U.scrollMemory[old.key]=not U.atEnd and U.anchor or nil end
     if U.searchPanel then U.searchPanel:Hide();U.panelSearch=nil end
     U.highlightId=messageId;U.highlightKey=key;U.highlightTerms=terms
+    if old and old.key~=key then U.Notice('')end
+    U.unreadFrom=nil;U.lastUnread=0
     U.input:ClearFocus();if U.CloseQuick then U.CloseQuick()end;Z.store:Select(key);Z.store:SetClosed(key,false)
     U.loadingDraft=true;U.input:SetText(c.draft or'');U.loadingDraft=false;U.loadedKey=key
     U.CloseSettings()
@@ -565,10 +570,13 @@ local function conversationRow(index)
     if U.rows[index]then return U.rows[index]end
     local T=Z.ChatTheme;local row=CreateFrame('Button',nil,U.listCanvas,'BackdropTemplate');T.Panel(row,'sidebar','line')
     row.icon=T.Icon(row,{});row.name=T.Text(row,'',14,true);row.preview=T.Text(row,'',12,false,'muted')
-    row.name:SetWordWrap(false);row.preview:SetWordWrap(false)
-    row.divider=T.Line(row,4,48,100)
-    row.time=T.Text(row,'',10,false,'muted');row.time:SetJustifyH('RIGHT')
-    row.badge=T.Frame(row,'red','red');row.count=T.Text(row.badge,'',11,true,'shell');row.count:SetPoint('CENTER');row.count:SetJustifyH('CENTER')
+    T.LabelFont(row.preview,12,false,'muted');row.name:SetWordWrap(false);row.preview:SetWordWrap(false);T.PlainIcon(row.icon,true)
+    -- Edge of the opened conversation.
+    row.edge=row:CreateTexture(nil,'ARTWORK');row.edge:SetColorTexture(T.Color('gold'));row.edge:SetPoint('TOPLEFT',0,-3);row.edge:SetPoint('BOTTOMLEFT',0,3);row.edge:SetWidth(3)
+    row.time=T.Text(row,'',10,false,'muted');T.LabelFont(row.time,10,false,'muted');row.time:SetJustifyH('RIGHT')
+    row.badge=T.Frame(row,'count','count');row.count=T.Text(row.badge,'',11,true,'countText');T.LabelFont(row.count,10,true,'countText')
+    if row.count.SetShadowColor then row.count:SetShadowColor(0,0,0,0)end
+    row.count:SetPoint('CENTER');row.count:SetJustifyH('CENTER')
     -- On the icon frame and above its picture: the status of a direct-message partner.
     row.dot=newDot(row.icon,12);paintDot(row.dot,'online');row.dot:Hide()
     row:RegisterForClicks('LeftButtonUp','RightButtonUp')
@@ -589,9 +597,14 @@ local function conversationRow(index)
     row:SetScript('OnEnter',function(self)
         local c=self.conversation
         -- The full identity stays reachable whatever the list shows.
-        local full=Z.Format.FullConversationName(c)
-        if U.metrics.iconOnly then T.Tooltip(self,full,(c.unread or 0)..' '..Z.L('ungelesen','unread'))
-        elseif Z.Format.ConversationLabel(c)~=full then T.Tooltip(self,full,c.target~=c.name and c.target or nil)end
+        local full=Z.Format.FullConversationName(c);local lines={}
+        if c.kind=='WHISPER'and c.target and c.target~=c.name then lines[1]=c.target end
+        if U.metrics.iconOnly then
+            local last=c.messages[#c.messages]
+            if last and not last.deleted then lines[#lines+1]=Z.Plain(last.text):gsub('[\r\n]+',' ')end
+            if(c.unread or 0)>0 then lines[#lines+1]=string.format(Z.L('%d ungelesen','%d unread'),c.unread)end
+            T.Tooltip(self,full,table.concat(lines,'\n'))
+        elseif Z.Format.ConversationLabel(c)~=full or self.name.IsTruncated and self.name:IsTruncated()then T.Tooltip(self,full,lines[1])end
     end)
     row:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
     row:EnableMouseWheel(true);row:SetScript('OnMouseWheel',function(_,delta)U.listScroll=math.max(0,U.listScroll-delta*50);U.RefreshList()end)
@@ -647,11 +660,36 @@ function U.SetUnreadOnly(on)
     U.unreadOnly=on==true;U.unreadKept=nil;U.listScroll=0;U.RefreshList()
 end
 local function refreshUnreadButton(list)
-    local count=0
-    for _,c in ipairs(list)do if inList(c)and hasUnread(c)then count=count+1 end end
-    local text=Z.L('Ungelesen','Unread')
-    U.unreadButton.label:SetText(U.metrics.iconOnly and tostring(count)or count>0 and text..' ('..count..')'or text)
-    Z.ChatTheme.SetActive(U.unreadButton,U.unreadOnly==true)
+    local T=Z.ChatTheme;local f=U.unreadButton;local count,messages=0,0
+    for _,c in ipairs(list)do if inList(c)and hasUnread(c)then count=count+1;messages=messages+c.unread end end
+    f.label:SetText(count>0 and tostring(count)or'')
+    f.symbol:ClearAllPoints()
+    if count>0 then f.symbol:SetPoint('RIGHT',f,'CENTER',-1,0)else f.symbol:SetPoint('CENTER')end
+    -- The number counts conversations; the messages in them stand in the tooltip.
+    if U.unreadOnly then f.tip=Z.L('Alle Gespräche zeigen','Show all conversations')
+    elseif count==0 then f.tip=Z.L('Keine ungelesenen Gespräche','No unread conversations')
+    else f.tip=string.format(Z.L('Nur ungelesene zeigen · Gespräche: %d · Nachrichten: %d','Show only unread · Conversations: %d · Messages: %d'),count,messages)end
+    T.SetActive(f,U.unreadOnly==true)
+end
+-- Two direct-message partners with the same name on different realms: the realm is written behind the name.
+local function sameNames(list)
+    local seen={}
+    for _,c in ipairs(list)do if c.kind=='WHISPER'then local name=Z.Format.ConversationLabel(c);seen[name]=(seen[name]or 0)+1 end end
+    return seen
+end
+local function rowLabel(c,seen)
+    local label=Z.Format.ConversationLabel(c)
+    if c.kind=='WHISPER'and(seen[label]or 0)>1 then
+        local realm=type(c.target)=='string'and c.target:match('%-(.+)$')or c.scope
+        if type(realm)=='string'and realm~=''then label=label..' · '..realm end
+    end
+    return label
+end
+-- Below the symbol of the narrow list: the first word is enough to tell two people of one class apart.
+local function shortLabel(c)
+    local label=Z.Format.ConversationLabel(c)
+    if label:find('|',1,true)then return label end
+    return label:match('^[^%s%-]+')or label
 end
 function U.RefreshList()
     local run=U.query~=''and U.sidebarSearch or nil
@@ -661,6 +699,8 @@ function U.RefreshList()
     if run and not run.empty and(run.count>0 or not run.done)then entries[1]={summary=true,y=0,height=34};y=34 end
     -- The unread count always looks at all conversations, also while a search narrows the list.
     refreshUnreadButton(U.query==''and list or Z.store:List('',nil,U.ListFilter))
+    local seen=sameNames(list);local shape=Z.Layout.Row(U.metrics,compact)
+    if U.unreadOnly then entries[#entries+1]={all=true,y=y,height=28};y=y+28 end
     -- The guild group comes first in the list; the picker takes the place of its caption.
     local picked;if not U.unreadOnly then picked=guildPicker()end
     local listed=0
@@ -672,13 +712,13 @@ function U.RefreshList()
         if include then
         listed=listed+1
         local group=Z.Store.Group(c.kind)
-        if group~=prior and not U.metrics.iconOnly then entries[#entries+1]={header=caption(group),y=y,height=26};y=y+26;prior=group end
-        local rowHeight=compact and 34 or showPreview and 64 or U.metrics.iconOnly and 54 or 50
+        if group~=prior and not U.metrics.iconOnly then entries[#entries+1]={header=caption(group),y=y,height=22};y=y+22;prior=group end
+        local rowHeight=shape.height+2
         entries[#entries+1]={conversation=c,y=y,height=rowHeight};y=y+rowHeight
         end
     end
     U.listScroll=math.min(U.listScroll,math.max(0,y-height));local rows,headers=0,0
-    local summaryShown,pickerShown=false,false
+    local summaryShown,pickerShown,allShown=false,false,false
     for _,entry in ipairs(entries)do
         local top=entry.y-U.listScroll
         if top+entry.height>=0 and top<height then
@@ -696,34 +736,53 @@ function U.RefreshList()
                 if not U.searchSummary then U.searchSummary=T.Button(U.listCanvas,'',function()U.OpenSearch(nil,U.query)end)end
                 U.searchSummary.label:SetText(run.done and string.format(Z.L('%d Treffer anzeigen','Show %d results'),run.count)or string.format(Z.L('Suche … %d Treffer','Searching … %d results'),run.count))
                 T.Place(U.searchSummary,0,top,width,entry.height-4,U.listCanvas);U.searchSummary:Show()
+            elseif entry.all then
+                allShown=true
+                if not U.showAll then
+                    U.showAll=T.Button(U.listCanvas,'',function()U.SetUnreadOnly(false)end,'ghost');U.showAll.tip=Z.L('Alle Gespräche zeigen','Show all conversations')
+                    T.Glyph(U.showAll,'close',12)
+                end
+                U.showAll.label:SetText(U.metrics.iconOnly and''or Z.L('Alle Gespräche zeigen','Show all conversations'))
+                U.showAll.symbol:SetShown(U.metrics.iconOnly);T.Place(U.showAll,0,top,width,entry.height-4,U.listCanvas);U.showAll:Show()
             elseif entry.header then
-                headers=headers+1;local f=U.headers[headers]or T.Text(U.listCanvas,'',11,true,'muted');U.headers[headers]=f
-                f:SetText(entry.header);T.Place(f,8,top+6,width-16,18,U.listCanvas);f:Show()
+                headers=headers+1;local f=U.headers[headers]
+                if not f then f=T.Text(U.listCanvas,'',11,true,'muted');T.LabelFont(f,11,false,'muted');U.headers[headers]=f end
+                f:SetText(entry.header);T.Place(f,8,top+5,width-16,15,U.listCanvas);f:Show()
             else
                 rows=rows+1;local row=conversationRow(rows);local c=entry.conversation;row.conversation=c
                 T.Place(row,0,top,width,entry.height-2,U.listCanvas);row:Show()
-                row.zenialBackgroundKind=c.key==Z.store.db.ui.selected and'selected'or'sidebar'
-                row.opacityMultiplier=c.key==Z.store.db.ui.selected and.4 or 0
+                local active=c.key==Z.store.db.ui.selected;local iconOnly=U.metrics.iconOnly
+                row.zenialBackgroundKind=active and'selected'or'sidebar';row.opacityMultiplier=active and.45 or 0
                 local col=T.colors[row.zenialBackgroundKind];row:SetBackdropColor(col[1],col[2],col[3],(U.currentAlpha or.94)*row.opacityMultiplier)
-                local r,g,b=T.Color('gold');row:SetBackdropBorderColor(r,g,b,c.key==Z.store.db.ui.selected and 1 or 0)
-                T.Place(row.divider,5,entry.height-3,width-10,1,row)
-                T.SetIcon(row.icon,c);local iconSize=compact and 24 or U.metrics.iconOnly and 38 or showPreview and 42 or 34
-                T.Place(row.icon,5,(entry.height-iconSize)/2,iconSize,iconSize,row)
-                local x=iconSize+15
-                row.name:SetText((c.pinned and'• 'or'')..whisperIcon(c)..Z.Format.ConversationLabel(c)..(c.muted and'  ·'or''));T.Place(row.name,x,compact and 7 or showPreview and 9 or 14,width-x-(showPreview and 48 or 30),20,row)
+                local r,g,b=T.Color('gold');row:SetBackdropBorderColor(r,g,b,0);row.edge:SetShown(active)
+                T.SetIcon(row.icon,c);local iconSize=shape.icon
+                T.Place(row.icon,iconOnly and(width-iconSize)/2 or 8,shape.iconY,iconSize,iconSize,row)
+                local unread=tonumber(c.unread)or 0;local _,_,why=access(c)
+                local fresh=unread>0 and why~='archive'
+                local badgeWidth=unread>99 and 28 or unread>9 and 22 or 17
+                row.count:SetText(unread>99 and'99+'or tostring(unread))
+                local x=iconSize+17
+                T.LabelFont(row.name,iconOnly and 10 or compact and 12 or 13,fresh,c.muted and'muted'or(fresh or active)and'text'or'soft')
+                if iconOnly then
+                    -- The counter stands beside the short name, never on the symbol.
+                    row.name:SetText(shortLabel(c));row.name:SetJustifyH(fresh and'LEFT'or'CENTER')
+                    T.Place(row.name,2,shape.label,width-4-(fresh and badgeWidth+1 or 0),14,row)
+                    T.Place(row.badge,width-badgeWidth-1,shape.label-1,badgeWidth,14,row)
+                else
+                    row.name:SetText((c.pinned and'• 'or'')..whisperIcon(c)..rowLabel(c,seen)..(c.muted and'  ·'or''))
+                    T.Place(row.name,x,shape.name,width-x-(showPreview and 48 or fresh and badgeWidth+14 or 8),17,row)
+                    T.Place(row.badge,width-badgeWidth-7,showPreview and shape.preview or(shape.height-16)/2,badgeWidth,16,row)
+                end
                 local last=c.messages[#c.messages];local preview=last and(last.deleted and Z.L('Nachricht gelöscht','Message deleted')or Z.Plain(last.text))or''
                 if c.draft and c.draft~=''then preview=Z.L('Entwurf: ','Draft: ')..Z.Plain(c.draft)end
-                row.preview:SetText(preview:gsub('[\r\n]+',' '));T.Place(row.preview,x,33,width-x-8,19,row)
-                row.time:SetText(c.last and c.last>0 and textTime(c.last)or'');T.Place(row.time,width-43,8,35,14,row)
-                row.name:SetShown(not U.metrics.iconOnly);row.preview:SetShown(showPreview);row.time:SetShown(showPreview)
-                local unread=tonumber(c.unread)or 0;row.count:SetText(unread>99 and'99+'or tostring(unread))
-                local bx=U.metrics.iconOnly and width-19 or width-27;local by=compact and 7 or showPreview and 34 or 17
+                row.preview:SetText(preview:gsub('[\r\n]+',' '));T.Place(row.preview,x,shape.preview or 26,width-x-(fresh and badgeWidth+14 or 8),16,row)
+                row.time:SetText(c.last and c.last>0 and textTime(c.last)or'');T.Place(row.time,width-47,shape.name and shape.name+2 or 8,40,13,row)
+                row.preview:SetShown(showPreview);row.time:SetShown(showPreview)
                 -- Archived guild chats keep their count, but it must not look like new messages.
-                local _,_,why=access(c)
-                T.Place(row.badge,bx,by,23,19,row);row.badge:SetShown(unread>0 and why~='archive')
+                row.badge:SetShown(fresh)
                 local state,person=presenceOf(c)
                 row.dot:SetShown(person and state~=nil)
-                if person and state then paintDot(row.dot,state);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',4,-4)end
+                if person and state then paintDot(row.dot,state);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',3,-3)end
                 row.presenceKey=person and Z.adapter.presence:Key(c)or nil;row.dotState=person and state or nil
             end
         end
@@ -731,23 +790,36 @@ function U.RefreshList()
     for i=rows+1,#U.rows do U.rows[i]:Hide()end;for i=headers+1,#U.headers do U.headers[i]:Hide()end
     if U.searchSummary and not summaryShown then U.searchSummary:Hide()end
     if U.guildPicker and not pickerShown then U.guildPicker:Hide()end
+    if U.showAll and not allShown then U.showAll:Hide()end
     if U.unreadOnly then U.listEmpty:SetText(Z.L('Keine ungelesenen Nachrichten.','No unread messages.'))
     else U.listEmpty:SetText(Z.L('Noch keine Gespräche.\n\nStarte über ••• eine Nachricht.','No conversations yet.\n\nStart a message with •••.'))end
     U.listEmpty:SetShown((U.unreadOnly and listed==0 or#list==0)and not U.metrics.iconOnly and not pickerShown)
 end
 local statusWords={online={'Online','Online'},offline={'Offline','Offline'}}
--- Header line under the name: online status for direct messages, archive or read-only state for guild chats.
+-- Behind the name in the header: what helps to know where the next message goes. Nothing where the name says it all.
 local function detailText(c)
-    local text=caption(Z.Store.Group(c.kind))
     local state,person=presenceOf(c)
-    if person then
-        local w=statusWords[state]
-        return(w and Z.L(w[1],w[2])or Z.L('Status unbekannt','Status unknown'))..' · '..text
+    if person then local w=statusWords[state];return w and Z.L(w[1],w[2])or c.kind=='BN_WHISPER'and'Battle.net'or''end
+    local _,_,why=access(c);local parts={}
+    if(c.kind=='GUILD'or c.kind=='OFFICER')and Z.adapter then
+        local scope=Z.adapter:CanonicalScope(c.scope)
+        for _,entry in ipairs(Z.adapter:GuildList())do if entry.scope==scope and entry.label~=c.name then parts[1]=entry.label end end
     end
-    local _,_,why=access(c)
-    if why=='archive'then return text..' · '..Z.L('Archiv','Archive')end
-    if why=='permission'then return text..' · '..Z.L('Nur lesen','Read only')end
-    return text
+    if why=='archive'then parts[#parts+1]=Z.L('Archiv','Archive')end
+    if why=='permission'then parts[#parts+1]=Z.L('Nur lesen','Read only')end
+    return table.concat(parts,' · ')
+end
+local function placeHeading(c)
+    local T=Z.ChatTheme;local r=U.rects;if not r then return end
+    local x,_,width=unpack(r.heading);local _,person=presenceOf(c)
+    if person then T.Place(U.presenceDot,x,11,14,14,U.titleBar);x=x+20;width=width-20 end
+    local detail=math.ceil(U.channelDetail:GetUnboundedStringWidth())+4
+    local name=math.min(math.ceil(U.channelName:GetUnboundedStringWidth())+4,width)
+    if detail<=4 then name=width end
+    -- A long name is cut before the state behind it disappears.
+    if detail>4 then name=math.min(name,math.max(80,width-math.min(detail,110)-8))end
+    T.Place(U.channelName,x,8,name,20,U.titleBar)
+    T.Place(U.channelDetail,x+name+8,11,math.max(1,width-name-8),16,U.titleBar)
 end
 -- Only the dots and the header line; called on status changes and once a second (observations expire).
 function U.RefreshPresence(keys)
@@ -755,7 +827,7 @@ function U.RefreshPresence(keys)
     local c=selected();local state,person=presenceOf(c)
     if person then
         local key=Z.adapter.presence:Key(c)
-        if type(keys)~='table'or keys[key]then paintDot(U.presenceDot,state);U.channelDetail:SetText(detailText(c))end
+        if type(keys)~='table'or keys[key]then paintDot(U.presenceDot,state);U.channelDetail:SetText(detailText(c));placeHeading(c)end
     end
     -- Without keys (the one-second tick) every visible dot is looked up again: observations expire silently.
     for _,row in ipairs(U.rows)do
@@ -763,7 +835,7 @@ function U.RefreshPresence(keys)
             local s=Z.adapter.presence:Lookup(row.presenceKey)
             if s~=row.dotState then
                 row.dotState=s;row.dot:SetShown(s~=nil)
-                if s then paintDot(row.dot,s);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',4,-4)end
+                if s then paintDot(row.dot,s);row.dot:ClearAllPoints();row.dot:SetPoint('BOTTOMRIGHT',row.icon,'BOTTOMRIGHT',3,-3)end
             end
         end
     end
@@ -774,11 +846,12 @@ function U.Refresh()
     -- The header always names the conversation in full; an own display name comes first.
     local full=c and Z.Format.FullConversationName(c)
     U.channelName:SetText(c and(c.alias and c.alias~=''and c.alias..' ('..full..')'or full)or Z.L('Deine Gespräche','Your conversations'))
-    U.channelDetail:SetText(c and detailText(c)or Z.L('Wähle ein Gespräch oder starte eine Nachricht.','Choose a conversation or start a message.'))
-    local state,person=presenceOf(c)
-    U.presenceDot:SetShown(person);if person then paintDot(U.presenceDot,state)end
-    Z.ChatTheme.Place(U.channelDetail,person and 80 or 66,36,(U.contentWidth or 400)-114-(person and 14 or 0),18,U.chatPanel)
-    Z.ChatTheme.SetIcon(U.channelIcon,c or{kind='COMMUNITY'})
+    U.channelDetail:SetText(c and detailText(c)or '')
+    -- The settings have a title of their own.
+    local inChat=not U.settingsPanel:IsShown();local state,person=presenceOf(c)
+    U.channelName:SetShown(inChat);U.channelDetail:SetShown(inChat);U.more:SetShown(inChat)
+    U.presenceDot:SetShown(person and inChat);if person then paintDot(U.presenceDot,state)end
+    placeHeading(c)
     -- An archived guild chat or a chat without the right to write shows a quiet note instead; the adapter refuses as well.
     local canWrite=c~=nil and writable(c)
     if canWrite then U.input:Enable()else U.input:Disable()end;U.send:SetEnabled(canWrite)
@@ -787,12 +860,15 @@ function U.Refresh()
     local note=c~=nil and not canWrite and Z.adapter and Z.adapter:ReadOnlyText(why)or nil
     U.readOnlyNote:SetText(note or'');U.readOnlyNote:SetShown(note~=nil)
     U.inputBackground:SetShown(not note);U.send:SetShown(not note)
+    -- The empty input names the recipient.
+    local direct=c and(c.kind=='WHISPER'or c.kind=='BN_WHISPER')
+    U.placeholder:SetText(c and string.format(direct and Z.L('Nachricht an %s …','Message %s …')or Z.L('Nachricht in %s …','Message in %s …'),Z.Format.ConversationLabel(c))or Z.L('Wähle ein Gespräch.','Choose a conversation.'))
     U.placeholder:SetShown(not note and U.input:GetText()=='')
     U.UpdateCount()
     if U.LayoutQuick then U.LayoutQuick()end
     Z.Transcript.Render(U)
     U.RefreshRecovery()
-    Z.ChatTheme.ButtonIcon(U.lock,Z.store.settings.locked and'Interface\\PetBattles\\PetBattle-LockIcon'or'Interface\\Icons\\INV_Misc_Key_01',nil,22)
+    Z.ChatTheme.ButtonIcon(U.lock,Z.store.settings.locked and'Interface\\PetBattles\\PetBattle-LockIcon'or'Interface\\Icons\\INV_Misc_Key_01',nil,18)
     U.lock.tip=Z.store.settings.locked and Z.L('Fenster gesperrt · Zum Entsperren klicken','Window locked · Click to unlock')or Z.L('Fenster entsperrt · Zum Sperren klicken','Window unlocked · Click to lock')
     U.UpdateAlpha()
     if U.RefreshSearchPanel then U.RefreshSearchPanel()end
@@ -831,18 +907,20 @@ function U.RefreshRecovery()
     U.recovery.label:SetText(label)
     U.recovery:SetShown(#recoveries>0 and not U.settingsPanel:IsShown())
 end
--- The input grows with its text, at most over half of the transcript. U.composerExtra is the height beyond the two
--- lines it always has. Growing happens with the next frame; shrinking waits a moment, so that a text the game sends
+-- The input grows with its text, at most over half of the transcript. U.composerExtra is the height beyond the one
+-- line it always has. Growing happens with the next frame; shrinking waits a moment, so that a text the game sends
 -- back at once (recipient offline) does not make the window jump.
-local INPUT_HEIGHT,INPUT_PAD,SHRINK_DELAY=38,16,.4
+local INPUT_PAD,SHRINK_DELAY=14,.4
 local function wantedExtra()
     local text=U.input:GetText()or''
     if text==''or not U.inputBackground:IsShown()then return 0 end
     local m=U.inputMeasure;local face,size,flags=U.input:GetFont()
     if face and size then m:SetFont(face,size,flags or'')end
-    m:SetWidth(math.max(40,U.input:GetWidth()-20));m:SetText(text)
-    local room=math.max(0,math.floor((U.frame:GetHeight()-205)/2))
-    return math.max(0,math.min(room,math.ceil(m:GetStringHeight()or 0)+INPUT_PAD-INPUT_HEIGHT))
+    m:SetWidth(math.max(40,U.input:GetWidth()-(U.inputInset or 10)-10));m:SetText(text)
+    local want=math.ceil(m:GetStringHeight()or 0)+INPUT_PAD-Z.Layout.INPUT
+    -- The byte counter stands above the send button.
+    if U.inputCount:IsShown()then want=math.max(want,Z.Layout.COUNT)end
+    return math.max(0,math.min(Z.Layout.InputRoom(U.metrics),want))
 end
 function U.FitInput()
     if not U.inputMeasure or not U.metrics then return end
@@ -861,45 +939,40 @@ function U.Layout()
     local w,h,scale=Z.Layout.Clamp(U.frame:GetWidth(),U.frame:GetHeight(),s.scale,UIParent:GetWidth(),UIParent:GetHeight())
     U.frame:SetScale(scale);U.frame:SetSize(w,h);U.frame:SetResizeBounds(540,360,math.max(540,UIParent:GetWidth()/scale-16),math.max(360,UIParent:GetHeight()/scale-16))
     U.metrics=Z.Layout.Resolve(w,h,s,U.metrics and U.metrics.mode)
-    local sw=U.metrics.sidebarWidth;local content=w-sw-18;U.contentWidth=content
-    T.Place(U.titleBar,5,5,w-10,35,U.frame);T.Place(U.brand,8,3,28,28,U.titleBar);T.Place(U.title,46,6,w-235,26,U.titleBar)
-    T.Place(U.bookmarks,w-169,7,34,28,U.frame);U.bookmarks:SetShown(Z.Bookmarks~=nil and U.OpenBookmarks~=nil)
-    T.Place(U.gear,w-129,7,34,28,U.frame);T.Place(U.lock,w-89,7,34,28,U.frame);T.Place(U.close,w-49,7,34,28,U.frame)
-    T.Place(U.listPanel,7,43,sw-2,h-50,U.frame)
-    T.Place(U.searchBackground,6,8,sw-14,32,U.listPanel)
-    U.search:SetWidth(sw-22);U.search:SetHeight(28)
+    U.metrics.width,U.metrics.height=w,h
+    local iconOnly=U.metrics.iconOnly;local inChat=not U.settingsPanel:IsShown()
+    local tools={}
+    if inChat then tools[1]=U.more end
+    U.bookmarks:SetShown(Z.Bookmarks~=nil and U.OpenBookmarks~=nil)
+    if U.bookmarks:IsShown()then tools[#tools+1]=U.bookmarks end
+    tools[#tools+1]=U.gear
+    -- The narrow window leaves the lock to the settings.
+    U.lock:SetShown(not iconOnly);if not iconOnly then tools[#tools+1]=U.lock end
+    tools[#tools+1]=U.close
+    local extra=math.min(U.composerExtra or 0,Z.Layout.InputRoom(U.metrics))
+    local r=Z.Layout.Window(U.metrics,extra,U.notice:IsShown(),#tools);U.rects=r;U.contentWidth=r.content
+    local function at(frame,rect,parent)T.Place(frame,rect[1],rect[2],rect[3],rect[4],parent)end
+    at(U.titleBar,r.header,U.frame);at(U.brand,r.brand,U.titleBar);at(U.title,r.title,U.titleBar);U.title:SetShown(not iconOnly)
+    for i,button in ipairs(tools)do at(button,r.tools(i),U.titleBar)end
+    at(U.listPanel,r.list,U.frame);at(U.chatPanel,r.chat,U.frame)
+    at(U.searchBackground,r.search,U.listPanel);U.search:SetWidth(r.search[3]-4);U.search:SetHeight(r.search[4]-4)
     -- A query typed in the icon-mode dialog must be visible once the field returns.
-    if not U.metrics.iconOnly and U.search:GetText()~=U.query then U.search:SetText(U.query or'')end
-    U.searchHint:SetShown(not U.search:HasFocus()and U.search:GetText()==''and not U.metrics.iconOnly)
-    U.searchIcon:SetShown(U.metrics.iconOnly);U.search:SetShown(not U.metrics.iconOnly)
-    T.Place(U.searchIcon,8,8,sw-20,32,U.listPanel)
-    T.Place(U.unreadButton,6,44,sw-14,24,U.listPanel)
-    T.Place(U.listViewport,6,74,sw-14,h-132,U.listPanel);U.listCanvas:SetSize(sw-14,h-132)
-    T.Place(U.listEmpty,10,14,math.max(20,sw-36),80,U.listCanvas)
-    T.Place(U.chatPanel,sw+7,43,content,h-50,U.frame)
-    T.Place(U.channelIcon,14,10,40,40,U.chatPanel);T.Place(U.channelName,66,9,content-114,26,U.chatPanel)
-    T.Place(U.channelDetail,66,36,content-114,18,U.chatPanel);T.Place(U.more,content-40,15,30,28,U.chatPanel)
-    T.Place(U.presenceDot,65,38,14,14,U.chatPanel)
+    if not iconOnly and U.search:GetText()~=U.query then U.search:SetText(U.query or'')end
+    U.searchHint:SetShown(not U.search:HasFocus()and U.search:GetText()==''and not iconOnly)
+    U.searchBackground:SetShown(not iconOnly);U.searchIcon:SetShown(iconOnly);U.search:SetShown(not iconOnly)
+    at(U.searchIcon,r.search,U.listPanel);at(U.unreadButton,r.unread,U.listPanel)
+    at(U.listViewport,r.rows,U.listPanel);U.listCanvas:SetSize(r.rows[3],r.rows[4])
+    T.Place(U.listEmpty,10,14,math.max(20,r.rows[3]-20),80,U.listCanvas)
     -- Everything above the composer gives way to a grown input.
-    local extra=math.min(U.composerExtra or 0,math.max(0,math.floor((h-205)/2)));local rest=h-extra
-    T.Place(U.viewport,10,67,content-29,rest-205,U.chatPanel);U.canvas:SetSize(content-29,rest-205)
-    T.Place(U.empty,24,math.max(12,(rest-205)/2-20),content-77,60,U.canvas)
-    T.Place(U.scrollbar,content-15,68,8,rest-207,U.chatPanel)
-    T.Place(U.composer,5,rest-132,content-10,76+extra,U.chatPanel)
-    local sendWidth=U.metrics.iconOnly and 38 or 100
-    T.Place(U.send,content-sendWidth-20,25+extra,sendWidth,34,U.composer)
-    U.send.label:SetText(U.metrics.iconOnly and''or Z.L('Senden','Send'))
-    U.send.label:ClearAllPoints();U.send.label:SetPoint('TOPLEFT',U.send,'TOPLEFT',27,-3);U.send.label:SetPoint('BOTTOMRIGHT',U.send,'BOTTOMRIGHT',-5,3)
-    U.send.symbol:ClearAllPoints();U.send.symbol:SetPoint(U.metrics.iconOnly and'CENTER'or'LEFT',U.send,U.metrics.iconOnly and'CENTER'or'LEFT',U.metrics.iconOnly and 0 or 8,0)
-    T.Place(U.readOnlyNote,10,25,content-30,34,U.composer)
-    T.Place(U.inputBackground,10,24,content-sendWidth-38,38+extra,U.composer)
-    U.input:SetWidth(content-sendWidth-46);U.input:SetHeight(34+extra)
-    T.Place(U.placeholder,12,9,math.max(40,content-sendWidth-70),22,U.inputBackground)
-    -- Above the right end of the input, in the free strip at the top of the composer.
-    T.Place(U.inputCount,content-sendWidth-118,5,90,16,U.composer)
-    T.Place(U.notice,14,rest-174,content-30,30,U.chatPanel)
-    T.Place(U.newest,math.max(12,(content-270)/2),rest-181,math.min(270,content-28),28,U.chatPanel)
-    T.Place(U.recovery,14,rest-181,math.min(300,content-28),28,U.chatPanel)
+    at(U.viewport,r.viewport,U.chatPanel);U.canvas:SetSize(r.viewport[3],r.viewport[4])
+    T.Place(U.empty,24,math.max(12,r.viewport[4]/2-20),r.viewport[3]-48,60,U.canvas)
+    at(U.scrollbar,r.scrollbar,U.chatPanel);at(U.composer,r.composer,U.chatPanel)
+    at(U.inputBackground,r.input,U.composer);at(U.send,r.send,U.composer);at(U.readOnlyNote,r.readOnly,U.composer);at(U.inputCount,r.count,U.composer)
+    U.input:SetWidth(r.input[3]-4);U.input:SetHeight(r.input[4]-4)
+    T.Place(U.placeholder,12,8,math.max(40,r.input[3]-22),18,U.inputBackground)
+    at(U.notice,r.notice,U.chatPanel)
+    local function overlay(frame,limit)local width=math.min(limit,r.overlay[3]);T.Place(frame,r.overlay[1]+(r.overlay[3]-width)/2,r.overlay[2],width,r.overlay[4],U.chatPanel)end
+    overlay(U.newest,270);overlay(U.recovery,300)
     T.Place(U.grip,w-25,h-25,20,20,U.frame);U.grip:SetShown(not s.locked)
     T.Place(U.settingsPanel,7,43,w-14,h-50,U.frame)
     T.Place(U.back,w-14-172,8,160,28,U.settingsPanel)
@@ -917,19 +990,19 @@ function U.Build()
     f:SetSize(d.width,d.height);f:SetPoint('CENTER',UIParent,'CENTER',d.x,d.y);f:Hide()
     U.titleBar=T.Frame(f,'shell','line');U.titleBar:EnableMouse(true);U.titleBar:RegisterForDrag('LeftButton')
     U.brand=T.Icon(U.titleBar,{kind='COMMUNITY'})
-    U.title=T.Text(U.titleBar,'Zenial Chat',20,true,'goldBright')
+    U.title=T.Text(U.titleBar,'Zenial Chat',15,true,'goldBright');U.title:SetWordWrap(false);T.PlainIcon(U.brand,true)
     U.titleBar:SetScript('OnDragStart',function()if not Z.store.settings.locked then f:StartMoving()end end)
     U.titleBar:SetScript('OnDragStop',function()f:StopMovingOrSizing();U.SaveGeometry()end)
     -- Left of the gear. Hidden while the overview (SearchUI) or the bookmark module is missing.
     U.bookmarks=T.Button(U.titleBar,'',function()if U.OpenBookmarks then U.OpenBookmarks()end end,'ghost');U.bookmarks.tip=Z.L('Lesezeichen','Bookmarks')
-    T.Glyph(U.bookmarks,'star',22)
+    T.Glyph(U.bookmarks,'star',18)
     U.gear=T.Button(U.titleBar,'',function()U.OpenSettings('appearance')end,'ghost');U.gear.tip=Z.L('Einstellungen','Settings')
-    T.Glyph(U.gear,'settings',22)
+    T.Glyph(U.gear,'settings',18)
     U.lock=T.Button(U.titleBar,'',function()U.SetSetting('locked',not Z.store.settings.locked)end,'ghost');U.lock.tip=Z.L('Position und Größe sperren','Lock position and size')
     U.close=Z.CloseButton(U.titleBar,function()f:Hide()end,Z.L('Schließen','Close'))
     U.listPanel=T.Frame(f,'sidebar','line')
     U.search,U.searchBackground=T.Input(U.listPanel);U.query=''
-    U.searchHint=T.Text(U.searchBackground,Z.L('Gespräche suchen','Search conversations'),12,false,'muted');U.searchHint:SetPoint('LEFT',10,0)
+    U.searchHint=T.Text(U.searchBackground,Z.L('Gespräche suchen','Search conversations'),12,false,'muted');T.LabelFont(U.searchHint,12,false,'muted');T.LabelFont(U.search,13,false,'text');U.searchHint:SetWordWrap(false);U.searchHint:SetPoint('LEFT',10,0);U.searchHint:SetPoint('RIGHT',-6,0)
     U.search:SetScript('OnTextChanged',function(self)U.query=self:GetText();U.QueryChanged();U.searchHint:SetShown(U.query==''and not self:HasFocus())end)
     U.search:SetScript('OnEnterPressed',function(self)
         Z.store:AddSearchHistory(self:GetText());self:ClearFocus()
@@ -943,24 +1016,26 @@ function U.Build()
         U.copy.edit:SetScript('OnEnterPressed',function(self)self:ClearFocus();U.copy:Hide()end)
     end);U.searchIcon.tip=Z.L('Gespräche und Nachrichten suchen','Search conversations and messages')
     T.Glyph(U.searchIcon,'search',20)
-    U.unreadButton=T.Button(U.listPanel,'',function()U.SetUnreadOnly(not U.unreadOnly)end);U.unreadButton.label:SetJustifyH('CENTER')
-    U.unreadButton.tip=Z.L('Nur Gespräche mit ungelesenen Nachrichten zeigen','Show only conversations with unread messages')
+    U.unreadButton=T.Button(U.listPanel,'',function()U.SetUnreadOnly(not U.unreadOnly)end);T.Glyph(U.unreadButton,'filter',14)
+    U.unreadButton.label:ClearAllPoints();T.LabelFont(U.unreadButton.label,12,true,'text');U.unreadButton.label:SetPoint('LEFT',U.unreadButton,'CENTER',3,0);U.unreadButton.label:SetJustifyH('LEFT')
     U.listViewport=CreateFrame('ScrollFrame',nil,U.listPanel);U.listViewport:SetClipsChildren(true)
     U.listCanvas=CreateFrame('Frame',nil,U.listViewport);U.listViewport:SetScrollChild(U.listCanvas)
     U.listViewport:EnableMouseWheel(true);U.listViewport:SetScript('OnMouseWheel',function(_,delta)U.listScroll=math.max(0,U.listScroll-delta*50);U.RefreshList()end)
     U.listEmpty=T.Text(U.listCanvas,Z.L('Noch keine Gespräche.\n\nStarte über ••• eine Nachricht.','No conversations yet.\n\nStart a message with •••.'),12,false,'muted');U.listEmpty:SetWordWrap(true)
     U.chatPanel=T.Frame(f,'shell','line')
-    U.channelIcon=T.Icon(U.chatPanel,{kind='COMMUNITY'});U.channelName=T.Text(U.chatPanel,'',20,true);U.channelDetail=T.Text(U.chatPanel,'',12,false,'muted')
-    U.presenceDot=newDot(U.chatPanel,10);U.presenceDot:Hide()
-    U.more=T.Button(U.chatPanel,'',function(self)
+    -- One header line for the window and the conversation.
+    U.channelName=T.Text(U.titleBar,'',16,true);T.LabelFont(U.channelName,15,true,'text');U.channelName:SetWordWrap(false)
+    U.channelDetail=T.Text(U.titleBar,'',12,false,'muted');T.LabelFont(U.channelDetail,11,false,'muted');U.channelDetail:SetWordWrap(false)
+    U.presenceDot=newDot(U.titleBar,10);U.presenceDot:Hide()
+    U.more=T.Button(U.titleBar,'•••',function(self)
         local c=selected();if c then U.ConversationMenu(self,c)
         else U.StartConversation()end
-    end);U.more.tip=Z.L('Gesprächsmenü · Neue Nachricht','Conversation menu · New message')
-    T.Glyph(U.more,'whisper',20)
+    end,'ghost');U.more.label:ClearAllPoints();U.more.label:SetPoint('CENTER');U.more.label:SetSize(28,18);U.more.label:SetJustifyH('CENTER');U.more.tip=Z.L('Gesprächsmenü · Neue Nachricht','Conversation menu · New message')
     Z.Transcript.Build(U)
-    U.composer=T.Frame(U.chatPanel,'shell','line');U.composer.opacityMultiplier=0
+    U.composer=CreateFrame('Frame',nil,U.chatPanel)
     U.input,U.inputBackground=T.Input(U.composer);U.input:SetMultiLine(true);U.input:SetHyperlinksEnabled(true)
-    U.placeholder=T.Text(U.inputBackground,Z.L('Nachricht schreiben …','Write a message …'),13,false,'muted')
+    T.LabelFont(U.input,14,false,'text')
+    U.placeholder=T.Text(U.inputBackground,'',13,false,'muted');T.LabelFont(U.placeholder,13,false,'muted');U.placeholder:SetWordWrap(false)
     U.input:SetScript('OnTextChanged',function(self)
         -- Any change to a recalled message makes it the draft, also an inserted link or quote.
         if U.historyPos and self:GetText()~=U.historyValue then U.historyPos=nil;U.historyDraft=nil end
@@ -970,7 +1045,7 @@ function U.Build()
         if Z.Complete then Z.Complete.Update()end
     end)
     U.inputMeasure=T.Text(U.composer,'',14,false,'muted');U.inputMeasure:SetWordWrap(true);U.inputMeasure:SetPoint('TOPLEFT',U.composer,'TOPLEFT',0,0);U.inputMeasure:SetAlpha(0)
-    U.inputCount=T.Text(U.composer,'',11,false,'muted');U.inputCount:SetJustifyH('RIGHT');U.inputCount:Hide()
+    U.inputCount=T.Text(U.composer,'',10,false,'muted');T.LabelFont(U.inputCount,10,false,'muted');U.inputCount:SetJustifyH('RIGHT');U.inputCount:Hide()
     U.input:SetScript('OnEditFocusGained',U.UpdateCount);U.input:HookScript('OnEditFocusLost',U.UpdateCount)
     U.input:HookScript('OnEditFocusLost',function()if Z.Complete then Z.Complete.Close()end end)
     U.InstallHooks()
@@ -983,8 +1058,8 @@ function U.Build()
     U.input:SetScript('OnEscapePressed',function(self)if complete('ESCAPE')then return end;if self:HasFocus()then self:ClearFocus()else f:Hide()end end)
     U.input:SetScript('OnArrowPressed',function(_,key)if not complete(key)then U.HistoryArrow(key)end end)
     U.send=T.Button(U.composer,'',U.Submit,'primary');T.Glyph(U.send,'chevronRight',16);U.send.tip=Z.L('Nachricht senden · Enter','Send message · Enter')
-    U.readOnlyNote=T.Text(U.composer,'',12,false,'muted');U.readOnlyNote:SetJustifyH('CENTER');U.readOnlyNote:Hide()
-    U.notice=T.Text(U.chatPanel,'',11,false,'goldBright');U.notice:SetWordWrap(true);U.notice:Hide()
+    U.readOnlyNote=T.Text(U.composer,'',12,false,'muted');T.LabelFont(U.readOnlyNote,12,false,'muted');U.readOnlyNote:SetJustifyV('MIDDLE');U.readOnlyNote:SetJustifyH('CENTER');U.readOnlyNote:Hide()
+    U.notice=T.Text(U.chatPanel,'',11,false,'goldBright');T.LabelFont(U.notice,11,false,'goldBright');U.notice:SetWordWrap(true);U.notice:Hide()
     U.recovery=T.Button(U.chatPanel,Z.L('Fehlgeschlagenen Text wiederherstellen','Restore failed message'),function()U.RestoreRecovery(U.recoveryAttempt)end)
     -- Above the message rows of the viewport, like the newest-messages button at the same height.
     U.recovery:SetFrameLevel(U.chatPanel:GetFrameLevel()+20);U.recovery:Hide()

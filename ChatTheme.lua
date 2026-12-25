@@ -8,7 +8,8 @@ local C={};Z.ChatTheme=C
 -- bubble: message of someone else (raised graphite card); own and selected: warm gold-brown, clearly apart from
 -- the cool graphite of the other bubbles and of the conversation list.
 C.palette={shell='bg',sidebar='side',surface='panel',field='inset',line='line',text='text',muted='dim',
-    gold='gold',goldBright='goldBright',red='danger',border='edge',bubble='panelRaised',own='chipOnBg',selected='chipOnBg'}
+    gold='gold',goldBright='goldBright',red='danger',border='edge',bubble='panelRaised',own='chipOnBg',selected='chipOnBg',
+    ownSoft='btnTop',soft='textSoft',count='gold',countText='primaryText'}
 local FILL_ALPHA={shell=.995,sidebar=.995,surface=.985,field=.99}
 C.colors={}
 for key,paletteKey in pairs(C.palette)do C.colors[key]={T.PaletteColor(paletteKey,FILL_ALPHA[key])}end
@@ -56,6 +57,10 @@ local function paintText(f,color)
 end
 function C.Font(f,size,_,color)
     setFont(f,interfaceFace(),size or 14,'');paintText(f,color)
+end
+-- Names, times and previews of the messenger: Noto Sans like the message text, semibold where something counts.
+function C.LabelFont(f,size,bold,color)
+    setFont(f,bold and C.bold or C.font,size or 12,'');paintText(f,color)
 end
 -- Message text honours the chosen font, outline and line spacing. Its base is Noto Sans in the weight asked for.
 function C.MessageFont(f,size,bold,color)
@@ -230,6 +235,15 @@ function C.Icon(parent,conversation)
     f.texture=f:CreateTexture(nil,'ARTWORK');f.texture:SetPoint('TOPLEFT',3,-3);f.texture:SetPoint('BOTTOMRIGHT',-3,3)
     C.SetIcon(f,conversation or{})
     return f
+end
+-- The picture without its frame (conversation list, transcript of the Zenial layout).
+function C.PlainIcon(icon,plain)
+    if icon.plain==plain then return end
+    icon.plain=plain;icon.opacityMultiplier=plain and 0 or.95
+    local c=C.colors.field;icon:SetBackdropColor(c[1],c[2],c[3],icon.opacityMultiplier)
+    local r,g,b=borderColor('edge');icon:SetBackdropBorderColor(r,g,b,plain and 0 or 1)
+    icon.texture:ClearAllPoints()
+    icon.texture:SetPoint('TOPLEFT',plain and 0 or 3,plain and 0 or-3);icon.texture:SetPoint('BOTTOMRIGHT',plain and 0 or-3,plain and 0 or 3)
 end
 function C.SetIcon(icon,c)
     local coords=c.classFile and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[c.classFile]

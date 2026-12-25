@@ -1,10 +1,10 @@
--- Quick replies in the chat window: a button left of the input and a list of saved templates above the composer.
+-- Quick replies in the chat window: a button in the input and a list of saved templates above the composer.
 -- A template is only ever inserted into the draft; nothing here sends.
 local _,Z=...
 local U=Z.UI
 if not U then return end
 local LIST_WIDTH,ROWS,ROW_HEIGHT,STEP=360,8,30,2
-local SHIFT=40 -- room the button takes from the input
+local INSET,INSET_BUTTON=10,36 -- text of the input without and with the button in it
 local offset=0
 local function L(de,en)return Z.L(de,en)end
 local function selected()return Z.store and Z.store:Get(Z.store.db.ui.selected)end
@@ -20,16 +20,16 @@ local function items()
     for _,t in ipairs(all)do add(t)end
     return list
 end
--- Rows that fit above the composer (it takes the bottom 132 of the chat panel, more with a long text): a small window shows fewer.
+-- Rows that fit above the composer: a small window or a long text leaves room for fewer.
 local function fit()
-    local room=U.chatPanel:GetHeight()-132-(U.composerExtra or 0)-8-(46+4+28+8)
+    local room=U.rects.composer[2]-8-(46+4+28+8)
     return math.max(1,math.min(ROWS,math.floor(room/ROW_HEIGHT)))
 end
 local function placeList()
     local T=Z.ChatTheme;local f=U.quickList;local shown=fit()
     local width=math.min(LIST_WIDTH,U.chatPanel:GetWidth()-20)
     local height=46+shown*ROW_HEIGHT+4+28+8
-    T.Place(f,10,math.max(4,U.chatPanel:GetHeight()-132-(U.composerExtra or 0)-height-4),width,height,U.chatPanel)
+    T.Place(f,10,math.max(4,U.rects.composer[2]-height-4),width,height,U.chatPanel)
     T.Place(f.searchBox,8,8,width-16,32,f)
     T.Place(f.manage,8,46+shown*ROW_HEIGHT+4,width-16,28,f)
     return width,shown
@@ -92,22 +92,19 @@ function U.ToggleQuick()
     U.quickSearch:SetText('')
     U.quickList:Show();refreshList();U.quickSearch:SetFocus()
 end
--- The input makes room for the button; without a usable conversation it keeps its original place and width.
+-- The button stands inside the input; without a usable conversation the text starts at the edge.
 function U.LayoutQuick()
-    if not U.composer or not U.metrics then return end
-    local T=Z.ChatTheme;local show=usable(selected())
+    if not U.composer or not U.rects then return end
+    local T=Z.ChatTheme;local show=usable(selected());local r=U.rects
     if show and not U.quick then
-        U.quick=T.Button(U.composer,'',function()U.ToggleQuick()end);T.Glyph(U.quick,'note',20)
-        U.quick.tip=L('Schnellantworten','Quick replies')
+        U.quick=T.Button(U.composer,'',function()U.ToggleQuick()end,'ghost');T.Glyph(U.quick,'note',16)
+        U.quick.tip=L('Schnellantworten','Quick replies');U.quick:SetFrameLevel(U.input:GetFrameLevel()+5)
     end
-    local content=U.chatPanel:GetWidth()
-    local sendWidth=U.metrics.iconOnly and 38 or 100
-    local shift=show and SHIFT or 0;local extra=U.composer:GetHeight()-76
-    T.Place(U.inputBackground,10+shift,24,content-sendWidth-38-shift,38+extra,U.composer)
-    U.input:SetWidth(content-sendWidth-46-shift)
-    T.Place(U.placeholder,12,9,math.max(40,content-sendWidth-70-shift),22,U.inputBackground)
+    U.inputInset=show and INSET_BUTTON or INSET
+    U.input:SetTextInsets(U.inputInset,10,6,6)
+    T.Place(U.placeholder,U.inputInset+2,8,math.max(40,r.input[3]-U.inputInset-12),18,U.inputBackground)
     if U.quick then
-        T.Place(U.quick,10,26+extra,34,34,U.composer);U.quick:SetShown(show)
+        T.Place(U.quick,r.quick[1],r.quick[2],r.quick[3],r.quick[4],U.composer);U.quick:SetShown(show)
     end
     if not show then U.CloseQuick()end
     if U.quickList and U.quickList:IsShown()then refreshList()end

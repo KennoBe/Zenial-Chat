@@ -20,6 +20,22 @@ local function messagePlain(msg)
     if msg.deleted then return Z.L('Nachricht gelöscht','Message deleted')end
     return msg.text or''
 end
+-- The Zenial layout has two faces: 'lines' for guild, group and channel chats (one text edge, a head line per block of
+-- one sender) and 'talk' for direct messages (quiet bubbles, the time beside them). The other layouts draw as chosen.
+local GUTTER,HEAD,BLOCK_GAP=36,17,7
+local UNREAD=22
+local function faceOf(conv,s)
+    if s.layoutStyle~='zenial'then return s.layoutStyle end
+    return(conv.kind=='WHISPER'or conv.kind=='BN_WHISPER')and'talk'or'lines'
+end
+local function me()return Z.adapter and Z.adapter.me and Z.adapter.me.name or nil end
+-- Room beside a bubble for the time and what stands behind it.
+local STAMP={hm=42,hms=56,date=100,relative=92,off=0}
+local function stampRoom(msg,s)
+    return(STAMP[s.timeFormat]or 42)+(msg.edited and s.timeFormat~='off'and 66 or 0)+(msg.unconfirmed and 92 or 0)
+end
+-- An own message written on another character names it; the shared archive keeps them apart.
+local function otherSelf(msg)return msg.outgoing==true and msg.ownCharacter~=nil and msg.ownCharacter~=me()end
 local function avatar(s)
     if s.senderIcon=='none'then return 0 end
     return s.layoutStyle=='compact'and math.min(s.iconSize,24)or s.iconSize
@@ -27,27 +43,37 @@ end
 local function bubbleLeft(s)return s.senderIcon=='none'and 8 or avatar(s)+14 end
 -- With the default settings this is the row height the transcript always had.
 local function rowHeight(info,s)
-    if info.context then return info.dateHeight+34 end
-    if s.layoutStyle=='classic'then return info.dateHeight+info.bodyHeight+3 end
-    if s.layoutStyle=='compact'then return info.dateHeight+(info.grouped and 1 or 16)+info.bodyHeight+10+3 end
-    return info.dateHeight+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and not info.msg.unconfirmed and 6 or 14)
+    if info.face=='lines'then return info.lead+(info.context and 26 or(info.grouped and 0 or BLOCK_GAP+HEAD)+info.bodyHeight+3)end
+    if info.face=='talk'then return info.lead+(info.context and 26 or(info.grouped and 2 or BLOCK_GAP)+(info.label and 16 or 0)+info.bodyHeight+10)end
+    if info.context then return info.lead+34 end
+    if s.layoutStyle=='classic'then return info.lead+info.bodyHeight+3 end
+    if s.layoutStyle=='compact'then return info.lead+(info.grouped and 1 or 16)+info.bodyHeight+10+3 end
+    return info.lead+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and not info.msg.unconfirmed and 6 or 14)
 end
 local function groupedWith(previous,msg,s)
     if msg.unconfirmed then return false end -- its mark stands in the line a grouped message leaves out
     if not s.groupMessages or s.layoutStyle=='classic'or not previous or previous.context or msg.context then return false end
     local last=previous.msg
+    if last.unconfirmed or last.ownCharacter~=msg.ownCharacter or(last.raidWarning==true)~=(msg.raidWarning==true)then return false end
     return last.sender==msg.sender and(last.outgoing==true)==(msg.outgoing==true)and(tonumber(msg.at)or 0)-(tonumber(last.at)or 0)<=GROUP_SECONDS
 end
 local function addRow(u,msg,i,width,size,s)
     local plain=messagePlain(msg);local previous=u.rowInfo[i-1]
-    local classic=s.layoutStyle=='classic'
-    local bodyMax=classic and math.max(90,width-16)or math.max(90,math.floor(width*.79)-bubbleLeft(s))
+    local face=u.face or s.layoutStyle
+    local bodyMax
+    if face=='classic'then bodyMax=math.max(90,width-16)
+    elseif face=='lines'then bodyMax=math.max(90,width-GUTTER-14)
+    elseif face=='talk'then bodyMax=math.max(90,math.min(math.floor(width*.79),width-44-stampRoom(msg,s)))
+    else bodyMax=math.max(90,math.floor(width*.79)-bubbleLeft(s))end
     local day=Z.Format.DayKey(msg.at)
     local dateHeight=s.dateSeparators and day~=(previous and previous.day)and 26 or 0
     local cached=u.measured[msg.id]
     local bodyHeight=cached and cached.text==plain and cached.height or estimate(plain,bodyMax,size,s.lineSpacing)
     local info={bodyMax=bodyMax,bodyHeight=bodyHeight,dateHeight=dateHeight,day=day,msg=msg,plain=plain,at=msg.at,context=msg.context}
-    info.grouped=dateHeight==0 and groupedWith(previous,msg,s)
+    info.face=face;info.unread=u.unreadFrom~=nil and u.unreadFrom==msg.id
+    info.lead=dateHeight+(info.unread and UNREAD or 0)
+    info.grouped=info.lead==0 and groupedWith(previous,msg,s)
+    info.label=face=='talk'and not info.grouped and not msg.context and otherSelf(msg)
     info.height=rowHeight(info,s)
     u.rowInfo[i]=info;u.rowMessages[i]=msg
     u.prefix[i+1]=u.prefix[i]+info.height
@@ -66,7 +92,8 @@ end
 local function windowFor(total)return total>R.WINDOW and total-R.WINDOW or 0 end
 function R.Index(u,conv)
     local width=u.viewport:GetWidth();local s=Z.store.settings;local size=s.fontSize
-    local signature=table.concat({conv.key,width,size,s.layoutStyle,s.senderIcon,s.iconSize,s.lineSpacing,s.fontFace,s.fontOutline,s.timeFormat,tostring(s.groupMessages),tostring(s.dateSeparators),tostring(s.urlLinks),Z.CommunityBridge and Z.CommunityBridge.version or 0},':')
+    u.face=faceOf(conv,s)
+    local signature=table.concat({conv.key,u.face,tostring(me()),width,size,s.layoutStyle,s.senderIcon,s.iconSize,s.lineSpacing,s.fontFace,s.fontOutline,s.timeFormat,tostring(s.groupMessages),tostring(s.dateSeparators),tostring(s.urlLinks),Z.CommunityBridge and Z.CommunityBridge.version or 0},':')
     if u.indexSignature~=signature then u.measured={};u.indexDirty=true;u.indexFull=true;u.indexSignature=signature end
     local total=#conv.messages
     if u.windowKey~=conv.key or(u.windowBase or 0)>=total then u.windowKey=conv.key;u.windowBase=windowFor(total);u.windowEnd=nil;u.indexDirty=true;u.indexFull=true end
@@ -186,7 +213,7 @@ local function handleLinkLeave(self)self.overLink=false;if GameTooltip then Game
 local function bubble(u,index)
     if u.bubbles[index]then return u.bubbles[index]end
     local T=Z.ChatTheme;local row=CreateFrame('Frame',nil,u.canvas)
-    row.date=T.Text(row,'',11,false,'muted');row.date:SetJustifyH('CENTER')
+    row.date=T.Text(row,'',11,false,'muted');T.LabelFont(row.date,11,false,'muted');row.date:SetJustifyH('CENTER')
     row.icon=T.Icon(row,{kind='WHISPER'})
     row.author=T.Text(row,'',12,true,'goldBright');row.author:SetWordWrap(false)
     row.bodyFrame=T.Frame(row,'bubble','line');row.body=T.Text(row.bodyFrame,'',14,false,'text');row.body:SetWordWrap(true);row.body:SetNonSpaceWrap(true)
@@ -197,6 +224,11 @@ local function bubble(u,index)
     row.mention=row.bodyFrame:CreateTexture(nil,'OVERLAY');row.mention:SetColorTexture(T.Color('gold'));row.mention:SetAlpha(.6);row.mention:SetWidth(2)
     row.mention:SetPoint('TOPLEFT',row.bodyFrame,'TOPLEFT',1,-3);row.mention:SetPoint('BOTTOMLEFT',row.bodyFrame,'BOTTOMLEFT',1,3);row.mention:Hide()
     row.time=T.Text(row,'',10,false,'muted');row.time:SetJustifyH('RIGHT')
+    -- Everything below this line arrived since the conversation was last read.
+    row.unreadLine=row:CreateTexture(nil,'ARTWORK');row.unreadLine:SetColorTexture(T.Color('gold'));row.unreadLine:SetAlpha(.55);row.unreadLine:Hide()
+    row.unreadText=T.Text(row,Z.L('Neu','New'),11,false,'goldBright');T.LabelFont(row.unreadText,11,true,'goldBright');row.unreadText:Hide()
+    -- Quiet mark of an own message in the Zenial layout.
+    row.own=row.bodyFrame:CreateTexture(nil,'OVERLAY');row.own:SetColorTexture(T.Color('gold'));row.own:SetAlpha(.45);row.own:SetWidth(2);row.own:Hide()
     row.context=T.Text(row,'',11,false,'muted');row.context:SetJustifyH('CENTER')
     row:EnableMouse(true);row:SetHyperlinksEnabled(true)
     row:SetScript('OnHyperlinkClick',handleLink)
@@ -210,6 +242,9 @@ local function bubble(u,index)
     end)
     row.bodyFrame:SetScript('OnHyperlinkEnter',handleLinkEnter)
     row.bodyFrame:SetScript('OnHyperlinkLeave',handleLinkLeave)
+    -- A message inside a block shows its own time while the mouse is on it.
+    row.bodyFrame:SetScript('OnEnter',function()if row.hoverTime then row.time:Show()end end)
+    row.bodyFrame:SetScript('OnLeave',function()if row.hoverTime then row.time:Hide()end end)
     for _,f in ipairs({row,row.bodyFrame})do
         f:EnableMouseWheel(true);f:SetScript('OnMouseWheel',function(_,delta)u.ScrollTo(u.scroll-delta*60)end)
     end
@@ -228,7 +263,81 @@ local function zenialIcon(msg)
     local ok,icon=pcall(Z.CommunityBridge.Icon,msg.senderGuid)
     return ok and type(icon)=='string'and icon or''
 end
+local function stampOf(msg,s)
+    local text=s.timeFormat~='off'and Z.Format.Time(msg.at)..(msg.edited and' · '..Z.L('bearbeitet','edited')or'')or''
+    if msg.unconfirmed then text=text..(text~=''and' · 'or'')..Z.L('nicht bestätigt','not confirmed')end
+    return text
+end
+-- Sets the text, reads its real height and tells whether the estimate was wrong.
+local function measureBody(u,row,msg,info,s,text)
+    row.body:SetText(text)
+    local width=info.face=='lines'and info.bodyMax or math.min(info.bodyMax,math.max(16,math.ceil(row.body:GetUnboundedStringWidth())+2))
+    row.body:SetWidth(width);row.body:SetHeight(10000)
+    local real=math.max(s.fontSize+3,row.body:GetStringHeight())
+    if math.abs(real-info.bodyHeight)<=.5 then return width,real,false end
+    u.measured[msg.id]={text=info.plain,height=real};info.bodyHeight=real
+    return width,real,true
+end
+-- Zenial layout: the same measures for the text, its row and the area that takes the clicks.
+local function placeZenial(u,row,conv,msg,info,w,text,s,highlighted)
+    local T=Z.ChatTheme;local own=msg.outgoing==true;local lines=info.face=='lines'
+    local class=senderClass(conv,msg)
+    T.MessageFont(row.body,s.fontSize,false,msg.deleted and'muted'or msg.raidWarning and'goldBright'or'text')
+    local bodyWidth,real,measured=measureBody(u,row,msg,info,s,text)
+    T.LabelFont(row.time,10,false,'muted')
+    local stamp=stampOf(msg,s);row.time:SetText(stamp~=''and timeLink(stamp)or'')
+    -- A grouped message keeps its time for the mouse; without times nothing appears.
+    row.hoverTime=info.grouped and stamp~=''
+    row.time:SetShown(stamp~=''and not info.grouped)
+    local bg,alpha=own and'ownSoft'or'bubble',own and.9 or.72
+    if lines then bg,alpha=msg.mention and not msg.deleted and'ownSoft'or'shell',msg.mention and not msg.deleted and.6 or 0 end
+    row.bodyFrame.zenialBackgroundKind=bg;row.bodyFrame.opacityMultiplier=alpha
+    local color=T.colors[bg];row.bodyFrame:SetBackdropColor(color[1],color[2],color[3],(u.currentAlpha or.94)*alpha)
+    local r,g,b=T.Color('gold');row.bodyFrame:SetBackdropBorderColor(r,g,b,highlighted and 1 or 0)
+    row.own:ClearAllPoints();row.own:SetShown(own)
+    if lines then
+        local y=info.lead+(info.grouped and 0 or BLOCK_GAP+HEAD)
+        T.Place(row.bodyFrame,GUTTER-8,y,w-GUTTER+8,real+3,row);T.Place(row.body,8,1,bodyWidth,real+2,row.bodyFrame)
+        row.own:SetPoint('TOPLEFT',row.bodyFrame,'TOPLEFT',0,0);row.own:SetPoint('BOTTOMLEFT',row.bodyFrame,'BOTTOMLEFT',0,0)
+        row.author:SetShown(not info.grouped)
+        local top=info.lead+BLOCK_GAP
+        if info.grouped then
+            row.icon:Hide()
+            if stamp~=''then row.time:SetText(timeLink(Z.Format.Stamp('%H:%M',msg.at)));row.time:SetJustifyH('RIGHT');T.LabelFont(row.time,9,false,'muted');row.time:SetJustifyH('RIGHT');T.Place(row.time,0,y+3,GUTTER-10,12,row)end
+            return measured
+        end
+        T.LabelFont(row.author,13,true,'goldBright')
+        local label=Z.Format.SenderLabel(conv,msg)
+        if own and not otherSelf(msg)then label=Z.L('Du','You')end
+        if msg.raidWarning then label=label..' · '..Z.L('Schlachtzugswarnung','Raid warning')end
+        row.author:SetText(zenialIcon(msg)..Z.PlayerLink(conv,msg,label));T.NameColor(row.author,s.classColors and class or nil)
+        local stampWidth=stamp~=''and math.ceil(row.time:GetUnboundedStringWidth())+4 or 0
+        local nameWidth=math.min(math.ceil(row.author:GetUnboundedStringWidth())+8,math.max(60,w-GUTTER-stampWidth-12))
+        T.Place(row.author,GUTTER,top,nameWidth,HEAD,row)
+        if stamp~=''then T.Place(row.time,GUTTER+nameWidth,top+3,stampWidth,13,row)end
+        local size=s.senderIcon=='none'and 0 or math.min(s.iconSize,24)
+        row.icon:SetShown(size>0)
+        if size>0 then T.SetSenderIcon(row.icon,s,conv,class,Z.store:Person(msg.sender));T.PlainIcon(row.icon,true);T.Place(row.icon,2,top+1,size,size,row)end
+        return measured
+    end
+    local bw=bodyWidth+20;local x=own and math.max(4,w-bw-6)or 6
+    local y=info.lead+(info.grouped and 2 or BLOCK_GAP)+(info.label and 16 or 0)
+    T.Place(row.bodyFrame,x,y,bw,real+10,row);T.Place(row.body,10,5,bodyWidth,real+2,row.bodyFrame)
+    row.own:SetPoint('TOPRIGHT',row.bodyFrame,'TOPRIGHT',0,-2);row.own:SetPoint('BOTTOMRIGHT',row.bodyFrame,'BOTTOMRIGHT',0,2)
+    row.icon:Hide();row.author:SetShown(info.label)
+    if info.label then
+        T.LabelFont(row.author,11,true,'muted');row.author:SetText(Z.PlayerLink(conv,msg,Z.Format.SenderLabel(conv,msg)));T.NameColor(row.author,s.classColors and class or nil)
+        row.author:SetJustifyH('RIGHT');T.Place(row.author,4,y-15,w-12,14,row)
+    end
+    if stamp~=''then
+        local room=stampRoom(msg,s)
+        row.time:SetJustifyH(own and'RIGHT'or'LEFT');T.Place(row.time,own and x-room-6 or x+bw+6,y+real+10-17,room,13,row)
+    end
+    return measured
+end
 local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
+    if info.face=='lines'or info.face=='talk'then return placeZenial(u,row,conv,msg,info,w,text,s,highlighted)end
+    row.hoverTime=nil;row.own:Hide()
     local T=Z.ChatTheme;local style=s.layoutStyle;local own=msg.outgoing==true
     local classic=style=='classic';local compact=style=='compact'
     local class=senderClass(conv,msg)
@@ -239,6 +348,7 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
         local mark=Z.L('nicht bestätigt','not confirmed')
         stampText=s.timeFormat~='off'and stampText..' · '..mark or mark
     end
+    T.Font(row.time,10,false,'muted');row.time:SetJustifyH('RIGHT')
     T.MessageFont(row.body,s.fontSize,false,msg.deleted and'muted'or msg.raidWarning and'goldBright'or'text')
     local bodyText=text
     if classic then
@@ -264,12 +374,12 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     row.bodyFrame:SetBackdropBorderColor(r,g,b,(highlighted or not classic)and 1 or 0)
     if classic then
         row.icon:Hide();row.author:Hide();row.time:Hide()
-        T.Place(row.bodyFrame,0,info.dateHeight,w,real+3,row);T.Place(row.body,8,1,bodyWidth,real+2,row.bodyFrame)
+        T.Place(row.bodyFrame,0,info.lead,w,real+3,row);T.Place(row.body,8,1,bodyWidth,real+2,row.bodyFrame)
         return measured
     end
     local bw=bodyWidth+24;local left=bubbleLeft(s)
     local x=own and math.max(4,w-bw-10)or left
-    local y=info.dateHeight+(compact and(info.grouped and 1 or 16)or(info.grouped and 2 or 20))
+    local y=info.lead+(compact and(info.grouped and 1 or 16)or(info.grouped and 2 or 20))
     local pad=compact and 5 or 7
     T.Place(row.bodyFrame,x,y,bw,real+(compact and 10 or 16),row)
     T.Place(row.body,12,pad,bodyWidth,real+2,row.bodyFrame)
@@ -277,21 +387,21 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     if not info.grouped then
         T.MessageFont(row.author,12,true,'goldBright')
         row.author:SetText(zenialIcon(msg)..(Z.PlayerLink(conv,msg,plainName)));row.author:SetJustifyH(own and'RIGHT'or'LEFT')
-        if compact and(s.timeFormat~='off'or msg.unconfirmed)then T.Place(row.author,x,info.dateHeight,math.max(40,bw-(msg.unconfirmed and 150 or 90)),16,row)
-        else T.Place(row.author,x,info.dateHeight,bw,18,row)end
+        if compact and(s.timeFormat~='off'or msg.unconfirmed)then T.Place(row.author,x,info.lead,math.max(40,bw-(msg.unconfirmed and 150 or 90)),16,row)
+        else T.Place(row.author,x,info.lead,bw,18,row)end
         T.NameColor(row.author,s.classColors and class or nil)
     end
     local size=avatar(s)
     if own or size==0 or info.grouped then row.icon:Hide()
     else
-        row.icon:Show();T.SetSenderIcon(row.icon,s,conv,class,Z.store:Person(msg.sender))
-        T.Place(row.icon,5,compact and info.dateHeight or y-8,size,size,row)
+        row.icon:Show();T.PlainIcon(row.icon,false);T.SetSenderIcon(row.icon,s,conv,class,Z.store:Person(msg.sender))
+        T.Place(row.icon,5,compact and info.lead or y-8,size,size,row)
     end
     local showTime=(s.timeFormat~='off'or msg.unconfirmed==true)and not(compact and info.grouped)
     row.time:SetShown(showTime)
     if showTime then
         row.time:SetText(timeLink(stampText))
-        if compact then T.Place(row.time,x,info.dateHeight+1,bw,14,row)
+        if compact then T.Place(row.time,x,info.lead+1,bw,14,row)
         else
             -- The mark needs more room than a short bubble has: own messages end at the right edge.
             local tw=msg.unconfirmed and math.max(bw,170)or bw
@@ -300,11 +410,77 @@ local function placeBubble(u,row,conv,msg,info,w,text,s,highlighted)
     end
     return measured
 end
+-- Draws one message into a row; true when its measured height differs from the estimate.
+local function drawRow(u,row,conv,msg,info,w,s)
+    row.message=msg
+    if info.dateHeight>0 then
+        row.date:SetText(Z.Format.DayLabel(msg.at));Z.ChatTheme.Place(row.date,8,2,w-16,20,row);row.date:Show()
+    else row.date:Hide()end
+    row.unreadLine:SetShown(info.unread);row.unreadText:SetShown(info.unread)
+    if info.unread then
+        Z.ChatTheme.Place(row.unreadLine,6,info.dateHeight+12,math.max(10,w-50),1,row);Z.ChatTheme.Place(row.unreadText,w-38,info.dateHeight+5,34,14,row)
+    end
+    if msg.context then
+        row.icon:Hide();row.author:Hide();row.bodyFrame:Hide();row.time:Hide();row.mark:Hide();row.mention:Hide();row.context:Show();row.hoverTime=nil
+        row.context:SetText(Z.Plain(msg.text));Z.ChatTheme.Place(row.context,12,info.lead+5,w-24,22,row)
+        return false
+    end
+    row.context:Hide();row.bodyFrame:Show();row.author:Show();row.time:Show()
+    -- Rows are recycled: a link hovered in the previous message no longer exists here.
+    if row.bodyFrame.message~=msg then row.bodyFrame.message=msg;row.bodyFrame.overLink=false end
+    local text=msg.deleted and Z.L('Nachricht gelöscht','Message deleted')or msg.text or''
+    if not msg.deleted then
+        if s.urlLinks then text=Z.Format.Linkify(text)end
+        if msg.mention and Z.adapter then text=Z.Format.Highlight(text,Z.adapter:MentionTerms(),true)end
+        if u.highlightKey==conv.key and u.highlightTerms then text=Z.Format.Highlight(text,u.highlightTerms)end
+    end
+    row.mark:SetShown(Z.Bookmarks~=nil and Z.Bookmarks.Has(conv.key,msg.id))
+    row.mention:SetShown(msg.mention==true and not msg.deleted)
+    local highlighted=u.highlightId~=nil and msg.id==u.highlightId or u.rangeStart~=nil and msg.id==u.rangeStart
+    if not placeBubble(u,row,conv,msg,info,w,text,s,highlighted)then return false end
+    info.height=rowHeight(info,s)
+    return true
+end
+-- A few messages drawn into a frame of another view (the preview of the settings) exactly as the transcript draws
+-- them. host keeps the rows between two calls. Returns the height used.
+function R.Sample(host,frame,conv,messages,width)
+    local s=Z.store.settings
+    host.canvas=frame;host.bubbles=host.bubbles or{};host.measured={};host.scroll=0
+    host.MessageMenu=host.MessageMenu or function()end;host.ScrollTo=host.ScrollTo or function()end
+    host.currentAlpha=s.alphaActive;host.face=faceOf(conv,s)
+    local height=0
+    for _=1,2 do
+        host.prefix,host.rowInfo,host.rowMessages={0},{},{}
+        for i,msg in ipairs(messages)do addRow(host,msg,i,width,s.fontSize,s)end
+        for i,msg in ipairs(messages)do
+            local info=host.rowInfo[i];local row=bubble(host,i)
+            drawRow(host,row,conv,msg,info,width,s)
+            host.prefix[i+1]=host.prefix[i]+info.height
+            Z.ChatTheme.Place(row,0,host.prefix[i],width,info.height,frame);row:Show()
+        end
+        height=host.prefix[#messages+1]
+    end
+    for i=#messages+1,#host.bubbles do host.bubbles[i]:Hide()end
+    return height
+end
 function R.Render(u,secondPass)
     local conv=Z.store:Get(Z.store.db.ui.selected)
     if not conv then for _,row in ipairs(u.bubbles)do row:Hide()end;return end
     -- Inside a stretch further back the newest message is not on screen, whatever the scrollbar says.
     if u.windowEnd then u.atEnd=false end
+    -- The first message that is new since the conversation was read; the mark stays until another one is opened.
+    local pending=tonumber(conv.unread)or 0
+    if pending>0 and(u.lastUnread or 0)==0 then
+        local left=pending;local from,at
+        for i=#conv.messages,1,-1 do
+            local m=conv.messages[i]
+            if m.outgoing~=true and m.context~=true then from,at=m.id,i;left=left-1;if left==0 then break end end
+        end
+        -- Rows drawn before only change when the mark leaves one of them or lands on one.
+        if from~=u.unreadFrom and(u.unreadFrom or at and at<=(u.windowBase or 0)+(u.indexCount or 0))then u.indexDirty=true;u.indexFull=true end
+        u.unreadFrom=from
+    end
+    u.lastUnread=pending
     R.Index(u,conv)
     -- Near an edge of the indexed range: extend it. The anchor keeps the reading position.
     local nearTop=(u.windowBase or 0)>0 and not u.atEnd and(u.scroll or 0)<=u.viewport:GetHeight()
@@ -324,30 +500,7 @@ function R.Render(u,secondPass)
         if msg and info then
             used=used+1;local row=bubble(u,used);local top=u.prefix[i]-u.scroll
             T.Place(row,0,top,w,info.height,u.canvas);row:Show()
-            row.message=msg
-            if info.dateHeight>0 then
-                row.date:SetText(Z.Format.DayLabel(msg.at));T.Place(row.date,8,2,w-16,20,row);row.date:Show()
-            else row.date:Hide()end
-            if msg.context then
-                row.icon:Hide();row.author:Hide();row.bodyFrame:Hide();row.time:Hide();row.mark:Hide();row.mention:Hide();row.context:Show()
-                row.context:SetText(Z.Plain(msg.text));T.Place(row.context,12,info.dateHeight+5,w-24,22,row)
-            else
-                row.context:Hide();row.bodyFrame:Show();row.author:Show();row.time:Show()
-                -- Rows are recycled: a link hovered in the previous message no longer exists here.
-                if row.bodyFrame.message~=msg then row.bodyFrame.message=msg;row.bodyFrame.overLink=false end
-                local text=msg.deleted and Z.L('Nachricht gelöscht','Message deleted')or msg.text or''
-                if not msg.deleted then
-                    if s.urlLinks then text=Z.Format.Linkify(text)end
-                    if msg.mention and Z.adapter then text=Z.Format.Highlight(text,Z.adapter:MentionTerms(),true)end
-                    if u.highlightKey==conv.key and u.highlightTerms then text=Z.Format.Highlight(text,u.highlightTerms)end
-                end
-                row.mark:SetShown(Z.Bookmarks~=nil and Z.Bookmarks.Has(conv.key,msg.id))
-                row.mention:SetShown(msg.mention==true and not msg.deleted)
-                local highlighted=msg.id==u.highlightId or msg.id==u.rangeStart
-                if placeBubble(u,row,conv,msg,info,w,text,s,highlighted)then
-                    info.height=rowHeight(info,s);if not firstChanged then firstChanged=i end
-                end
-            end
+            if drawRow(u,row,conv,msg,info,w,s)and not firstChanged then firstChanged=i end
         end
     end
     for i=used+1,#u.bubbles do u.bubbles[i]:Hide()end
@@ -368,7 +521,7 @@ function R.Render(u,secondPass)
     u.newest.label:SetText(unread>0 and string.format(Z.L('%d neue · Zu den neuesten Nachrichten','%d new · Go to newest messages'),unread)or Z.L('Zu den neuesten Nachrichten','Go to newest messages'))
     u.newest:SetShown(not u.atEnd and#conv.messages>0)
     u.anchor=Z.Layout.CaptureAnchor(u.prefix,u.scroll,u.rowMessages)
-    if Z.IsVisibleAtEnd(conv.key)then Z.store:MarkRead(conv.key)end
+    if Z.IsVisibleAtEnd(conv.key)then Z.store:MarkRead(conv.key);u.lastUnread=0 end
     u.empty:SetShown(#conv.messages==0)
 end
 function R.Build(u)

@@ -56,8 +56,71 @@ function Layout.Resolve(width, height, settings, previousMode)
         width = width, height = height, mode = mode, sidebarWidth = sidebarWidth,
         showPreview = mode == 'full' and settings.previews ~= false, iconOnly = mode == 'icons',
         contentWidth = math.max(0, width - sidebarWidth), settingsStacked = width < 760,
-        titleHeight = 40, headerHeight = 58, composerHeight = 74,
+        headerHeight = Layout.HEADER, composerHeight = Layout.COMPOSER,
     }
+end
+
+-- Heights inside the window. One header line for the window and the conversation, one line of input.
+Layout.HEADER, Layout.COMPOSER, Layout.INPUT, Layout.NOTICE = 36, 44, 32, 24
+local EDGE, TOOL, TOOL_GAP, SEND, QUICK = 5, 28, 2, 32, 30
+Layout.COUNT = 16 -- free strip above the send button while the byte counter shows
+
+-- Where everything stands: rectangles { x, y, width, height } from the top left of their parent. The transcript, its
+-- scroll bar and everything above the input read the same numbers.
+-- extra: height the input has grown by; notice: a message line shows above the input; tools: buttons in the header.
+function Layout.Window(m, extra, notice, tools)
+    extra = math.max(0, clean(extra, 0))
+    local w, h, side = m.width, m.height, m.sidebarWidth
+    local content, panel = w - side - 18, h - 50
+    local r = { content = content, panelHeight = panel }
+    r.header = { EDGE, EDGE, w - 2 * EDGE, Layout.HEADER }
+    r.list = { 7, 43, side - 2, panel }
+    r.chat = { side + 7, 43, content, panel }
+    -- header: the brand above the list, the conversation above the transcript, the buttons at the right end
+    r.brand = { m.iconOnly and math.floor((side - 26) / 2) or 6, 5, 26, 26 }
+    r.title = { 40, 8, math.max(1, side - 46), 22 }
+    local toolsWidth = (tools or 0) * (TOOL + TOOL_GAP) + TOOL_GAP
+    r.tools = function(index) return { w - 2 * EDGE - toolsWidth + (index - 1) * (TOOL + TOOL_GAP), 4, TOOL, TOOL } end
+    r.heading = { side + 8, 0, math.max(40, w - 2 * EDGE - toolsWidth - side - 16), Layout.HEADER }
+    -- sidebar
+    local inner = side - 14
+    if m.iconOnly then
+        r.search, r.unread = { 6, 6, inner, 26 }, { 6, 35, inner, 22 }
+        r.listTop = 62
+    else
+        r.unread = { 6 + inner - 48, 6, 48, 28 }
+        r.search = { 6, 6, inner - 52, 28 }
+        r.listTop = 40
+    end
+    r.rows = { 6, r.listTop, inner, panel - r.listTop - 6 }
+    -- conversation
+    local composer = Layout.COMPOSER + extra
+    r.composer = { 5, panel - composer - 2, content - 10, composer }
+    local bottom = r.composer[2] - 2
+    r.notice = { 12, bottom - Layout.NOTICE, content - 26, Layout.NOTICE - 2 }
+    if notice then bottom = bottom - Layout.NOTICE end
+    r.viewport = { 10, 6, content - 29, bottom - 6 }
+    r.scrollbar = { content - 15, 7, 8, bottom - 8 }
+    r.overlay = { 14, bottom - 30, content - 28, 26 } -- newest messages, restore failed text
+    r.input = { 5, 6, content - 10 - SEND - 20, Layout.INPUT + extra }
+    r.send = { content - 10 - SEND - 10, 6 + extra, SEND, SEND }
+    r.quick = { 6, 7 + extra, QUICK, QUICK }
+    r.count = { content - 10 - 46, 4, 44, 12 }
+    r.readOnly = { 8, 6, content - 26, SEND }
+    return r
+end
+
+-- The most an input may grow, so that the transcript keeps at least half of its height.
+function Layout.InputRoom(m)
+    return math.max(0, math.floor((m.height - 50 - Layout.COMPOSER - 10) / 2))
+end
+
+-- Height, icon size and text positions of a conversation row.
+function Layout.Row(m, compact)
+    if m.iconOnly then return { height = 50, icon = 28, iconY = 3, label = 33 } end
+    if compact then return { height = 30, icon = 20, iconY = 4, name = 6 } end
+    if m.showPreview then return { height = 50, icon = 32, iconY = 8, name = 7, preview = 26 } end
+    return { height = 40, icon = 28, iconY = 5, name = 11 }
 end
 
 function Layout.Clamp(width, height, requestedScale, screenWidth, screenHeight)

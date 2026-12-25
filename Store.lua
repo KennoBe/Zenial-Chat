@@ -9,11 +9,10 @@ local defaults = {
     sidebar = 'auto', previews = true, locked = false, focusOnOpen = false,
     autoOpen = false, openGameWhispers = true, publicChannels = false, enabledChannels = {},
     minimapHidden = false, minimapAngle = 200,
-    -- Every default below reproduces the look and behavior from before these options existed.
     nameFormat = 'full', senderIcon = 'class', raceIconQuality = 'hd', iconSize = 34, classColors = true,
     timeFormat = 'hm', timeZone = 'local', dateSeparators = true,
     channelLabels = 'full', sidebarCompact = false,
-    layoutStyle = 'bubbles', groupMessages = false, fontFace = 'noto', fontOutline = 'none', lineSpacing = 0,
+    layoutStyle = 'zenial', groupMessages = true, fontFace = 'noto', fontOutline = 'none', lineSpacing = 0,
     urlLinks = true, quoteFormat = 'sender',
     inputHistory = true, inputHistoryScope = 'conversation', atComplete = true, hideOtherGroups = true,
     rememberScroll = true, fadeEnabled = false, fadeAfter = 30, fadeAlpha = .25,
@@ -31,7 +30,7 @@ local enumerations = {
     timeFormat = { hm = true, hms = true, date = true, relative = true, off = true },
     timeZone = { ['local'] = true, server = true },
     channelLabels = { full = true, short = true, number = true },
-    layoutStyle = { bubbles = true, compact = true, classic = true },
+    layoutStyle = { zenial = true, bubbles = true, compact = true, classic = true },
     fontFace = { noto = true, friz = true, arial = true, morpheus = true, skurri = true },
     fontOutline = { none = true, OUTLINE = true, THICKOUTLINE = true },
     quoteFormat = { text = true, sender = true, time = true },
@@ -66,6 +65,11 @@ local function ensureTable(parent, key)
 end
 
 local function applyDefaults(settings)
+    -- A profile from before the Zenial layout keeps the look it had; only a new profile starts with the new one.
+    if next(settings) ~= nil then
+        if settings.layoutStyle == nil then settings.layoutStyle = 'bubbles' end
+        if settings.groupMessages == nil then settings.groupMessages = false end
+    end
     -- Raise the previous default pair while preserving individually chosen opacity.
     if settings.alphaActive == .94 and settings.alphaInactive == .75 then
         settings.alphaActive, settings.alphaInactive = defaults.alphaActive, defaults.alphaInactive
