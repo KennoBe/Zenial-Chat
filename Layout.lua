@@ -55,7 +55,7 @@ function Layout.Resolve(width, height, settings, previousMode)
     return {
         width = width, height = height, mode = mode, sidebarWidth = sidebarWidth,
         showPreview = mode == 'full' and settings.previews ~= false, iconOnly = mode == 'icons',
-        contentWidth = math.max(0, width - sidebarWidth), settingsStacked = width < 760,
+        contentWidth = math.max(0, width - sidebarWidth), settingsStacked = width < 760, unreadWorded = mode == 'full',
         headerHeight = Layout.HEADER, composerHeight = Layout.COMPOSER,
     }
 end
@@ -88,8 +88,9 @@ function Layout.Window(m, extra, notice, tools)
         r.search, r.unread = { 6, 6, inner, 26 }, { 6, 35, inner, 22 }
         r.listTop = 62
     else
-        r.unread = { 6 + inner - 48, 6, 48, 28 }
-        r.search = { 6, 6, inner - 52, 28 }
+        local unread = m.unreadWorded and 124 or 48
+        r.unread = { 6 + inner - unread, 6, unread, 28 }
+        r.search = { 6, 6, inner - unread - 4, 28 }
         r.listTop = 40
     end
     r.rows = { 6, r.listTop, inner, panel - r.listTop - 6 }

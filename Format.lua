@@ -105,6 +105,17 @@ function F.FullConversationName(c)
     return owner and tostring(c.name)..' · '..owner or c.name
 end
 local conversationLabel
+-- The narrow list shows the first word of a name, and a guild and its officer chat both start with the guild name.
+-- Then (and only then) they read "Guild" and "Officer". An own display name and the short channel names stay as chosen.
+local guildWords={GUILD={'Gilde','Guild'},OFFICER={'Offi','Officer'}}
+function F.GuildShort(c)
+    local words=c and guildWords[c.kind]
+    if not words or(c.alias and c.alias~='')or(setting('channelLabels')or'full')~='full'then return nil end
+    local other=Z.store and Z.store:Get(Z.Store.Key({kind=c.kind=='GUILD'and'OFFICER'or'GUILD',scope=c.scope}))
+    local function first(conv)return tostring(conv.name):match('^[^%s%-]+')or conv.name end
+    if not other or(other.alias and other.alias~='')or first(other)~=first(c)then return nil end
+    return Z.L(words[1],words[2])
+end
 -- What a conversation is called on screen. Its key, target and channel name are never affected.
 function F.ConversationLabel(c)
     if not c then return''end

@@ -594,6 +594,11 @@ local function conversationRow(index)
             local last=c.messages[#c.messages]
             if last and not last.deleted then lines[#lines+1]=Z.Plain(last.text):gsub('[\r\n]+',' ')end
             if(c.unread or 0)>0 then lines[#lines+1]=string.format(Z.L('%d ungelesen','%d unread'),c.unread)end
+            -- Several guilds: the one this conversation belongs to.
+            if(c.kind=='GUILD'or c.kind=='OFFICER')and Z.adapter then
+                local guilds=Z.adapter:GuildList();local scope=Z.adapter:CanonicalScope(c.scope)
+                if#guilds>1 then for _,entry in ipairs(guilds)do if entry.scope==scope then table.insert(lines,1,entry.label)end end end
+            end
             T.Tooltip(self,full,table.concat(lines,'\n'))
         elseif Z.Format.ConversationLabel(c)~=full or self.name.IsTruncated and self.name:IsTruncated()then T.Tooltip(self,full,lines[1])end
     end)
@@ -653,9 +658,16 @@ end
 local function refreshUnreadButton(list)
     local T=Z.ChatTheme;local f=U.unreadButton;local count,messages=0,0
     for _,c in ipairs(list)do if inList(c)and hasUnread(c)then count=count+1;messages=messages+c.unread end end
-    f.label:SetText(count>0 and tostring(count)or'')
-    f.symbol:ClearAllPoints()
-    if count>0 then f.symbol:SetPoint('RIGHT',f,'CENTER',-1,0)else f.symbol:SetPoint('CENTER')end
+    -- With room the button says what it is; the narrow ones keep the symbol with the number.
+    local worded=U.metrics and U.metrics.unreadWorded
+    f.label:SetText(worded and(count>0 and string.format(Z.L('Ungelesen (%d)','Unread (%d)'),count)or Z.L('Ungelesen','Unread'))or count>0 and tostring(count)or'')
+    f.symbol:ClearAllPoints();f.label:ClearAllPoints()
+    if worded then
+        f.symbol:SetPoint('LEFT',f,'LEFT',9,0);f.label:SetPoint('LEFT',f.symbol,'RIGHT',6,0);f.label:SetPoint('RIGHT',f,'RIGHT',-4,0)
+    else
+        if count>0 then f.symbol:SetPoint('RIGHT',f,'CENTER',-1,0)else f.symbol:SetPoint('CENTER')end
+        f.label:SetPoint('LEFT',f,'CENTER',3,0)
+    end
     -- The number counts conversations; the messages in them stand in the tooltip.
     if U.unreadOnly then f.tip=Z.L('Alle Gespräche zeigen','Show all conversations')
     elseif count==0 then f.tip=Z.L('Keine ungelesenen Gespräche','No unread conversations')
@@ -666,6 +678,8 @@ end
 -- Below the symbol of the narrow list: the first word, shortened (or left out) so that the mark telling two people apart stays visible.
 local function setShortLabel(text,c,short,room)
     local label=Z.Format.ConversationLabel(c)
+    local guild=Z.Format.GuildShort(c)
+    if guild then text:SetText(guild);return end
     local entry=c.kind=='WHISPER'and short[c.key]
     if not entry then text:SetText(label:find('|',1,true)and label or label:match('^[^%s%-]+')or label);return end
     local first,mark=entry[1],entry[2]

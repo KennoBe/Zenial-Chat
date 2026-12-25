@@ -384,12 +384,36 @@ local function spec()
             end
         end}
 end
+-- The side list of the settings is narrow by default; a wide window gives it the room for the longest page title.
+local NAV_NARROW={Window.metrics.sidebarCompact,Window.metrics.navWidthCompact}
+local NAV_WIDE={200,184}
+-- The view for the current window width. Both are kept: the game never frees a frame, and a window can be dragged
+-- across the width limit any number of times.
+local views,previews={},{}
+function U.SettingsView()
+    local wide=not(U.metrics and U.metrics.settingsStacked)
+    local old=U.settingsView
+    if old and U.settingsViewWide==wide then return old end
+    if old then previews[old]=U.optionsLivePreview;old.frame:Hide()end
+    if views[wide]then views[wide].frame:Show()else
+        local nav=wide and NAV_WIDE or NAV_NARROW
+        Window.metrics.sidebarCompact,Window.metrics.navWidthCompact=nav[1],nav[2]
+        views[wide]=Window.New(spec(),U.settingsBody)
+    end
+    U.settingsView,U.settingsViewWide=views[wide],wide;U.optionsLivePreview=previews[views[wide]]
+    return U.settingsView
+end
 -- Title strip and the room below it for the view; called with every layout of the window.
 function U.LayoutOptions()
     if not U.settingsBody then return end
     local T=Z.ChatTheme;local panel=U.settingsPanel;local w=panel:GetWidth();local h=panel:GetHeight()
     T.Place(U.optionsTitle,18,10,math.max(70,w-210),28,panel)
     T.Place(U.settingsBody,0,44,w,math.max(1,h-44),panel)
+    if panel:IsShown()and U.settingsView and U.metrics and U.settingsViewWide~=not U.metrics.settingsStacked then
+        local page=U.settingsPage;local view=U.SettingsView()
+        if page=='blizzard'then view:Rebuild(page)end
+        view:SelectPage(page);view:Refresh()
+    end
     if U.optionsLivePreview then U.optionsLivePreview.previewOpacity=Z.store.settings.alphaInactive end
     if U.settingsPanel:IsShown()then T.Opacity(U.currentAlpha or Z.store.settings.alphaActive)end
 end
@@ -397,8 +421,7 @@ function U.OpenSettings(page)
     U.Open();U.settingsPage=page or'appearance'
     U.input:ClearFocus();U.search:ClearFocus();if U.menu then U.menu:Hide()end
     U.listPanel:Hide();U.chatPanel:Hide();U.settingsPanel:Show();U.back:Show();U.Layout()
-    if not U.settingsView then U.settingsView=Window.New(spec(),U.settingsBody)end
-    local view=U.settingsView
+    local view=U.SettingsView()
     -- The Blizzard page lists the chat tabs of this moment; it is built again every time.
     if U.settingsPage=='blizzard'then view:Rebuild('blizzard')end
     view:SelectPage(U.settingsPage);U.settingsPage=view:CurrentPage()or U.settingsPage
