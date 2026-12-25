@@ -164,10 +164,20 @@ local function bnetSpec(name)
     return{kind='BN_WHISPER',target=tag,name=account}
 end
 -- A left click on a name and "Whisper" in the game menus stay with the game chat line: only the entry below opens this window.
--- "Whisper in Zenial Chat" in the right-click menu of a chat name: the conversation opens and its input takes the
+-- "Whisper in Zenial Chat" in the right-click menu of a chat name, a target and a group member: the conversation opens and its input takes the
 -- keyboard, the game's chat line is not opened. The keyboard is only taken while no other field has it (the game's
 -- chat line losing it from addon code would taint the chat type, see ZenialCommunity WHISPER-BOX.md).
-local MENUS={MENU_UNIT_FRIEND='WHISPER',MENU_UNIT_BN_FRIEND='BN_WHISPER'}
+local MENUS={MENU_UNIT_FRIEND='WHISPER',MENU_UNIT_BN_FRIEND='BN_WHISPER',MENU_UNIT_PLAYER='UNIT',MENU_UNIT_TARGET='UNIT',
+    MENU_UNIT_PARTY='UNIT',MENU_UNIT_RAID_PLAYER='UNIT',MENU_UNIT_RAID='UNIT'}
+-- The name comes from the unit: the two name parts of the menu context are not the name to whisper to in Forever.
+-- No entry for creatures and for players of the other faction, who cannot be whispered.
+local function unitSpec(unit)
+    local a=Z.adapter;local p=a.api;unit=a:Text(unit)
+    if not unit or a:Call(p.UnitIsPlayer,unit)~=true then return nil end
+    local faction=a:Text(a:Call(p.UnitFactionGroup,unit))
+    if faction and a.me.faction and faction~=a.me.faction then return nil end
+    return whisperSpec(a:Call(p.GetUnitName,unit,true))
+end
 function U.MenuSpec(tag,context)
     if not(Z.ready and Z.store and Z.adapter)or type(context)~='table'then return nil end
     local a=Z.adapter
@@ -177,6 +187,7 @@ function U.MenuSpec(tag,context)
         local name=a:Text(context.name);if not name or name==''then return nil end
         return bnetSpec(name)
     end
+    if MENUS[tag]=='UNIT'then return unitSpec(context.unit)end
     if MENUS[tag]~='WHISPER'then return nil end
     local name,server=a:Text(context.name),a:Text(context.server)
     if name and server and server~=''and not name:find('-',1,true)then name=name..'-'..server end
