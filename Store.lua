@@ -65,10 +65,9 @@ local function ensureTable(parent, key)
 end
 
 local function applyDefaults(settings)
-    -- A profile from before the Zenial layout keeps the look it had; only a new profile starts with the new one.
-    if next(settings) ~= nil then
-        if settings.layoutStyle == nil then settings.layoutStyle = 'bubbles' end
-        if settings.groupMessages == nil then settings.groupMessages = false end
+    -- The reworked messenger once brings its own look to every profile; whatever is chosen afterwards stays.
+    if settings.messengerLook ~= 1 then
+        settings.layoutStyle, settings.groupMessages, settings.messengerLook = 'zenial', true, 1
     end
     -- Raise the previous default pair while preserving individually chosen opacity.
     if settings.alphaActive == .94 and settings.alphaInactive == .75 then
