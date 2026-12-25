@@ -31,7 +31,7 @@ end
 local function build()
     if f then return end
     local theme=T()
-    f=theme.Dialog(UIParent);f:SetFrameStrata('HIGH');f:SetSize(WIDTH,TOP+PAGE_HEIGHT);f:SetPoint('CENTER');f:EnableMouse(true)
+    f=theme.Dialog(UIParent);f:SetFrameStrata('DIALOG');f:SetSize(WIDTH,TOP+PAGE_HEIGHT);f:SetPoint('CENTER');f:EnableMouse(true)
     f:SetClampedToScreen(true);f:Hide()
     f.tabs={}
     f.title=Z.Kit.Text(f,L('Vorlagen','Templates'),'title')

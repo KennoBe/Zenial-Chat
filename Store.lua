@@ -7,7 +7,7 @@ Z.Store = Store
 local defaults = {
     alphaActive = .98, alphaInactive = .94, scale = 1, fontSize = 14,
     sidebar = 'auto', previews = true, locked = false, focusOnOpen = false,
-    autoOpen = false, openGameWhispers = true, publicChannels = false, enabledChannels = {},
+    autoOpen = false, publicChannels = false, enabledChannels = {},
     minimapHidden = false, minimapAngle = 200,
     nameFormat = 'full', senderIcon = 'class', raceIconQuality = 'hd', iconSize = 34, classColors = true,
     timeFormat = 'hm', timeZone = 'local', dateSeparators = true,
@@ -86,7 +86,7 @@ local function applyDefaults(settings)
             settings[key] = defaults[key]
         end
     end
-    local booleanKeys = { 'previews', 'locked', 'focusOnOpen', 'autoOpen', 'openGameWhispers', 'publicChannels', 'minimapHidden',
+    local booleanKeys = { 'previews', 'locked', 'focusOnOpen', 'autoOpen', 'publicChannels', 'minimapHidden',
         'classColors', 'dateSeparators', 'sidebarCompact', 'groupMessages', 'urlLinks', 'inputHistory',
         'rememberScroll', 'fadeEnabled', 'searchHistoryEnabled', 'suppressInCombat', 'atComplete', 'hideOtherGroups' }
     for _, key in ipairs(booleanKeys) do

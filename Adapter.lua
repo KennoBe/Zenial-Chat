@@ -129,11 +129,19 @@ local function copyTree(v)
 end
 -- Conversations that only the empty realm kept apart move to the realm once their world is known. The first
 -- merge keeps copies of everything it touches for 30 days. Nothing happens in combat; it waits for the next refresh.
+-- Older whispers under the empty realm carry no world. Where names are unique in the region, the one conversation with
+-- the same name under a realm is the same person.
 function A:MergeWorlds()
- local store=self.store;local jobs={}
+ local store=self.store;local jobs,twins={},{}
+ if self.regionalNames then for _,c in pairs(store.conversations)do
+  if c.kind=='WHISPER'and type(c.scope)=='string'and c.scope~=''then
+   local empty=Z.Store.Key({kind=c.kind,scope='',target=c.target})
+   if empty then if twins[empty]==nil then twins[empty]=c.scope elseif twins[empty]~=c.scope then twins[empty]=false end end
+  end
+ end end
  for key,c in pairs(store.conversations)do
-  if type(c.mode)=='number'and not c.modeMixed then
-   local realm=self:WorldRealm(c.mode);local scope=realm and Z.Store.EmptyRealmScope(c,realm)
+  if not c.modeMixed and(type(c.mode)=='number'or twins[key])then
+   local realm=type(c.mode)=='number'and self:WorldRealm(c.mode)or twins[key]or nil;local scope=realm and Z.Store.EmptyRealmScope(c,realm)
    if scope then jobs[#jobs+1]={key=key,scope=scope}end
   end
  end

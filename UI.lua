@@ -150,14 +150,6 @@ local function onLink(link)
     if not Z.Safe(link)or type(link)~='string'or link==''or repeated('link',link)then return end
     U.input:Insert(link)
 end
--- "Whisper" chosen in a game menu: the conversation is selected and the window shows. The keyboard stays where
--- the game put it (its chat line); no focus is taken. A hidden window does not open in combat.
-local function showFromGame(spec)
-    local hidden=not U.frame or not U.frame:IsShown()
-    if hidden and Z.Notifications.InCombat()then return end
-    local c=Z.store:Ensure(spec);if c then U.Select(c.key)end
-end
-local function gameWhispersOn()return Z.ready and Z.store and Z.adapter and Z.store.settings.openGameWhispers==true end
 -- The whisper conversation for a character name as the game passes it; nil for the own character, a token or markup.
 local function whisperSpec(name)
     local a=Z.adapter;name=a:Text(name);name=name and name:match('^%s*(.-)%s*$')
@@ -171,17 +163,7 @@ local function bnetSpec(name)
     local tag,account=Z.adapter:AccountByName(name);if not tag then return nil end
     return{kind='BN_WHISPER',target=tag,name=account}
 end
-local function onTell(name)
-    if not gameWhispersOn()then return end
-    local spec=whisperSpec(name)
-    if not spec or repeated('tell',spec.name)then return end
-    showFromGame(spec)
-end
-local function onBNetTell(name)
-    if not gameWhispersOn()then return end
-    local a=Z.adapter;name=a:Text(name);if not name or name==''or repeated('bnet',name)then return end
-    local spec=bnetSpec(name);if spec then showFromGame(spec)end
-end
+-- A left click on a name and "Whisper" in the game menus stay with the game chat line: only the entry below opens this window.
 -- "Whisper in Zenial Chat" in the right-click menu of a chat name: the conversation opens and its input takes the
 -- keyboard, the game's chat line is not opened. The keyboard is only taken while no other field has it (the game's
 -- chat line losing it from addon code would taint the chat type, see ZenialCommunity WHISPER-BOX.md).
@@ -267,8 +249,6 @@ end
 function U.InstallHooks()
     local util=type(ChatFrameUtil)=='table'and ChatFrameUtil or nil
     hook(util,'ChatFrameUtil','InsertLink',onLink);hook(_G,'_G','ChatEdit_InsertLink',onLink)
-    hook(util,'ChatFrameUtil','SendTell',onTell);hook(_G,'_G','ChatFrame_SendTell',onTell)
-    hook(util,'ChatFrameUtil','SendBNetTell',onBNetTell);hook(_G,'_G','ChatFrame_SendBNetTell',onBNetTell)
     U.AttachMenu()
 end
 -- Bytes as the game counts them, the same limit the adapter checks before sending; shown once a text gets near the
@@ -984,7 +964,7 @@ end
 function U.Build()
     if U.frame then return end
     local T=Z.ChatTheme;local d=Z.store.db.ui
-    local f=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');T.Window(f);U.frame=f;f:SetFrameStrata('MEDIUM');f:SetClampedToScreen(true);f:EnableMouse(true);f:SetMovable(true);f:SetResizable(true)
+    local f=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');T.Window(f);U.frame=f;f:SetFrameStrata('HIGH');f:SetToplevel(true);f:SetClampedToScreen(true);f:EnableMouse(true);f:SetMovable(true);f:SetResizable(true)
     f:SetSize(d.width,d.height);f:SetPoint('CENTER',UIParent,'CENTER',d.x,d.y);f:Hide()
     U.titleBar=T.Frame(f,'shell','line');U.titleBar:EnableMouse(true);U.titleBar:RegisterForDrag('LeftButton')
     U.brand=T.Icon(U.titleBar,{kind='COMMUNITY'})

@@ -126,9 +126,15 @@ function F.SameNames()
     return seen
 end
 -- What tells this conversation from others of the same label: the realm, or the full target where that is the same too.
+-- Where names are unique in the region the realm is an internal server name and says nothing: only a shortened label needs the full name.
 function F.Distinction(c,seen)
     local group=c and c.kind=='WHISPER'and(seen or F.SameNames())[F.ConversationLabel(c)]
     if not group or#group<2 then return''end
+    if Z.adapter and Z.adapter.regionalNames then
+        local own=F.Fold(Z.Plain(c.target or c.name))
+        for _,other in ipairs(group)do if F.Fold(Z.Plain(other.target or other.name))~=own then return Z.Plain(c.target or c.name)end end
+        return''
+    end
     local realm=realmOf(c)
     for _,other in ipairs(group)do if other~=c and realmOf(other)==realm then return Z.Plain(c.target or c.name)end end
     return realm

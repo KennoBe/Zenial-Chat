@@ -4,6 +4,8 @@ local _,Z=...
 -- the sender icons, the class colours of names and the window opacity.
 local T=Z.Theme
 local C={};Z.ChatTheme=C
+-- No drop shadow in this addon: the shared one is four strips without corners, which reads as dark bars around the window.
+function T.Shadow(frame)return frame end
 -- Chat colour key -> key of the shared palette (the one place of the mapping).
 -- bubble: message of someone else (raised graphite card); own and selected: warm gold-brown, clearly apart from
 -- the cool graphite of the other bubbles and of the conversation list.
@@ -92,13 +94,13 @@ end
 function C.Frame(parent,kind,border)
     return C.Panel(CreateFrame('Frame',nil,parent,'BackdropTemplate'),kind,border)
 end
--- The chat window itself: shared window frame (edge, gold line, shadow); its own fill is transparent, the panels carry the opacity.
+-- The chat window itself: shared window frame (edge, gold line); its own fill is transparent, the panels carry the opacity.
 function C.Window(frame)
     T.Window(frame)
     frame.zenialBackgroundKind='shell';frame.opacityMultiplier=0;C.backgrounds[#C.backgrounds+1]=frame
     return frame
 end
--- Dialogs and notices: raised card with gold line and shadow, opaque.
+-- Dialogs and notices: raised card with gold line, opaque.
 function C.Dialog(parent)
     local f=CreateFrame('Frame',nil,parent,'BackdropTemplate');T.Shell(f);return f
 end
