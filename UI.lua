@@ -672,24 +672,19 @@ local function refreshUnreadButton(list)
     T.SetActive(f,U.unreadOnly==true)
 end
 -- Two direct-message partners with the same name on different realms: the realm is written behind the name.
-local function sameNames(list)
-    local seen={}
-    for _,c in ipairs(list)do if c.kind=='WHISPER'then local name=Z.Format.ConversationLabel(c);seen[name]=(seen[name]or 0)+1 end end
-    return seen
-end
-local function rowLabel(c,seen)
+-- Below the symbol of the narrow list: the first word, shortened (or left out) so that the mark telling two people apart stays visible.
+local function setShortLabel(text,c,short,room)
     local label=Z.Format.ConversationLabel(c)
-    if c.kind=='WHISPER'and(seen[label]or 0)>1 then
-        local realm=type(c.target)=='string'and c.target:match('%-(.+)$')or c.scope
-        if type(realm)=='string'and realm~=''then label=label..' · '..realm end
+    local entry=c.kind=='WHISPER'and short[c.key]
+    if not entry then text:SetText(label:find('|',1,true)and label or label:match('^[^%s%-]+')or label);return end
+    local first,mark=entry[1],entry[2]
+    text:SetText(mark==''and first or first..' '..mark)
+    if mark==''or first:find('|',1,true)then return end
+    while text:GetUnboundedStringWidth()>room do
+        local cut=first:match('^(.+)[%z\1-\127\194-\244][\128-\191]*$')
+        if not cut then text:SetText(mark);return end
+        first=cut;text:SetText(first..' '..mark)
     end
-    return label
-end
--- Below the symbol of the narrow list: the first word is enough to tell two people of one class apart.
-local function shortLabel(c)
-    local label=Z.Format.ConversationLabel(c)
-    if label:find('|',1,true)then return label end
-    return label:match('^[^%s%-]+')or label
 end
 function U.RefreshList()
     local run=U.query~=''and U.sidebarSearch or nil
@@ -699,7 +694,7 @@ function U.RefreshList()
     if run and not run.empty and(run.count>0 or not run.done)then entries[1]={summary=true,y=0,height=34};y=34 end
     -- The unread count always looks at all conversations, also while a search narrows the list.
     refreshUnreadButton(U.query==''and list or Z.store:List('',nil,U.ListFilter))
-    local seen=sameNames(list);local shape=Z.Layout.Row(U.metrics,compact)
+    local seen=Z.Format.SameNames();local short=U.metrics.iconOnly and Z.Format.ShortNames(seen)or nil;local shape=Z.Layout.Row(U.metrics,compact)
     if U.unreadOnly then entries[#entries+1]={all=true,y=y,height=28};y=y+28 end
     -- The guild group comes first in the list; the picker takes the place of its caption.
     local picked;if not U.unreadOnly then picked=guildPicker()end
@@ -765,11 +760,12 @@ function U.RefreshList()
                 T.LabelFont(row.name,iconOnly and 10 or compact and 12 or 13,fresh,c.muted and'muted'or(fresh or active)and'text'or'soft')
                 if iconOnly then
                     -- The counter stands beside the short name, never on the symbol.
-                    row.name:SetText(shortLabel(c));row.name:SetJustifyH(fresh and'LEFT'or'CENTER')
-                    T.Place(row.name,2,shape.label,width-4-(fresh and badgeWidth+1 or 0),14,row)
+                    local room=width-4-(fresh and badgeWidth+1 or 0)
+                    setShortLabel(row.name,c,short,room);row.name:SetJustifyH(fresh and'LEFT'or'CENTER')
+                    T.Place(row.name,2,shape.label,room,14,row)
                     T.Place(row.badge,width-badgeWidth-1,shape.label-1,badgeWidth,14,row)
                 else
-                    row.name:SetText((c.pinned and'• 'or'')..whisperIcon(c)..rowLabel(c,seen)..(c.muted and'  ·'or''))
+                    row.name:SetText((c.pinned and'• 'or'')..whisperIcon(c)..Z.Format.DistinctLabel(c,seen)..(c.muted and'  ·'or''))
                     T.Place(row.name,x,shape.name,width-x-(showPreview and 48 or fresh and badgeWidth+14 or 8),17,row)
                     T.Place(row.badge,width-badgeWidth-7,showPreview and shape.preview or(shape.height-16)/2,badgeWidth,16,row)
                 end
@@ -845,7 +841,9 @@ function U.Refresh()
     U.dirty=false;U.RefreshList();local c=selected()
     -- The header always names the conversation in full; an own display name comes first.
     local full=c and Z.Format.FullConversationName(c)
-    U.channelName:SetText(c and(c.alias and c.alias~=''and c.alias..' ('..full..')'or full)or Z.L('Deine Gespräche','Your conversations'))
+    -- Of two people with the same name the header and the empty input also name the realm: visible before sending.
+    local more=Z.Format.Distinction(c);if more~=''then more=' · '..more end
+    U.channelName:SetText(c and(c.alias and c.alias~=''and c.alias..' ('..full..')'or full)..more or Z.L('Deine Gespräche','Your conversations'))
     U.channelDetail:SetText(c and detailText(c)or '')
     -- The settings have a title of their own.
     local inChat=not U.settingsPanel:IsShown();local state,person=presenceOf(c)
@@ -862,7 +860,7 @@ function U.Refresh()
     U.inputBackground:SetShown(not note);U.send:SetShown(not note)
     -- The empty input names the recipient.
     local direct=c and(c.kind=='WHISPER'or c.kind=='BN_WHISPER')
-    U.placeholder:SetText(c and string.format(direct and Z.L('Nachricht an %s …','Message %s …')or Z.L('Nachricht in %s …','Message in %s …'),Z.Format.ConversationLabel(c))or Z.L('Wähle ein Gespräch.','Choose a conversation.'))
+    U.placeholder:SetText(c and string.format(direct and Z.L('Nachricht an %s …','Message %s …')or Z.L('Nachricht in %s …','Message in %s …'),Z.Format.ConversationLabel(c)..more)or Z.L('Wähle ein Gespräch.','Choose a conversation.'))
     U.placeholder:SetShown(not note and U.input:GetText()=='')
     U.UpdateCount()
     if U.LayoutQuick then U.LayoutQuick()end

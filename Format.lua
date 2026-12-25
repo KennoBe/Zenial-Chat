@@ -112,6 +112,71 @@ function F.ConversationLabel(c)
     local text=conversationLabel(c);local owner=F.GroupOwner(c)
     return owner and text..' · '..owner or text
 end
+-- Whisper partners that look the same on screen. All conversations count, not only the listed ones, so a name keeps
+-- its addition while a search or filter hides the other one. Only the label changes, never key or target.
+local function realmOf(c)
+    local realm=type(c.target)=='string'and c.target:match('%-(.+)$')or c.scope
+    return type(realm)=='string'and realm or''
+end
+function F.SameNames()
+    local seen={}
+    for _,c in pairs(Z.store.conversations)do if c.kind=='WHISPER'then
+        local name=F.ConversationLabel(c);seen[name]=seen[name]or{};table.insert(seen[name],c)
+    end end
+    return seen
+end
+-- What tells this conversation from others of the same label: the realm, or the full target where that is the same too.
+function F.Distinction(c,seen)
+    local group=c and c.kind=='WHISPER'and(seen or F.SameNames())[F.ConversationLabel(c)]
+    if not group or#group<2 then return''end
+    local realm=realmOf(c)
+    for _,other in ipairs(group)do if other~=c and realmOf(other)==realm then return Z.Plain(c.target or c.name)end end
+    return realm
+end
+function F.DistinctLabel(c,seen)
+    local label,more=F.ConversationLabel(c),F.Distinction(c,seen)
+    return more~=''and label..' · '..more or label
+end
+local function letters(text)
+    local list={};for letter in tostring(text):gmatch('[%z\1-\127\194-\244][\128-\191]*')do list[#list+1]=letter end
+    return list
+end
+-- The first letter of a word plus the first one in which it differs from the others; '' where nothing else is like it.
+local function mark(word,others)
+    local own,at=letters(word),0
+    for _,other in ipairs(others)do if other~=word then
+        local theirs,i=letters(other),1
+        while own[i]and own[i]==theirs[i]do i=i+1 end
+        at=math.max(at,i)
+    end end
+    if at==0 or not own[1]then return''end
+    return at==1 and own[1]or own[1]..(own[at]or'')
+end
+-- Short names for the narrow list by conversation key: { first name, mark }. The mark is empty where the first name is unique.
+function F.ShortNames(seen)
+    local groups,result={},{}
+    for label,list in pairs(seen or F.SameNames())do for _,c in ipairs(list)do
+        local first=label:find('|',1,true)and label or label:match('^[^%s%-]+')or label
+        local group=groups[first];if not group then group={};groups[first]=group end
+        group[#group+1]={c=c,rest=label:sub(#first+1):gsub('^[%s%-]+',''),realm=F.Distinction(c,{[label]=list})}
+    end end
+    for first,group in pairs(groups)do
+        local rests={};for i,entry in ipairs(group)do rests[i]=entry.rest end
+        table.sort(group,function(a,b)return tostring(a.c.key)<tostring(b.c.key)end)
+        local used={}
+        for _,entry in ipairs(group)do
+            local realms={};for _,other in ipairs(group)do if other.rest==entry.rest then realms[#realms+1]=other.realm end end
+            local text=mark(entry.rest,rests)..mark(entry.realm,realms)
+            if#group>1 then
+                -- Two marks can still be equal in a large group: then the order counts.
+                local base,n=text,1;while used[text]do n=n+1;text=base..n end
+                used[text]=true
+            end
+            result[entry.c.key]={first,text}
+        end
+    end
+    return result
+end
 function conversationLabel(c)
     if c.kind=='WHISPER'then return F.Name(c.name)end
     if c.kind=='BN_WHISPER'then return c.name end

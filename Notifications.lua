@@ -167,7 +167,7 @@ local function promote(f,key,slot)
     end
     f.edit:ClearFocus()
     N.burst=entry.count;present(f,entry.conv);f.message=entry.text;setBody(f,entry.text)
-    if N.burst>1 then f.title:SetText(Z.Format.ConversationLabel(entry.conv)..' ('..N.burst..')')end
+    if N.burst>1 then f.title:SetText(Z.Format.DistinctLabel(entry.conv)..' ('..N.burst..')')end
     show(f)
 end
 function N.Show(key)
@@ -203,7 +203,7 @@ function refreshRows()
             local conv=entry.conv;local person=Z.store and type(conv.name)=='string'and Z.store:Person(conv.name)or nil
             local class=conv.classFile or person and person.class
             row.key=q[i];T.SetIcon(row.icon,{kind=conv.kind,classFile=class})
-            row.name:SetText(Z.Format.ConversationLabel(conv))
+            row.name:SetText(Z.Format.DistinctLabel(conv))
             if class then T.NameColor(row.name,class)else row.name:SetTextColor(T.Color('goldBright'))end
             row.preview:SetText(entry.text);row.count:SetText(entry.count>1 and tostring(entry.count)or'')
             row.more:SetText(i==2 and#q>2 and'+'..(#q-2)or'')
@@ -296,7 +296,7 @@ function present(f,conv)
     local person=store and type(conv.name)=='string'and store:Person(conv.name)or nil
     local class=conv.classFile or person and person.class
     T.SetIcon(f.icon,{kind=conv.kind,classFile=class})
-    f.key=conv.key;f.conv=conv;f.title:SetText(Z.Format.ConversationLabel(conv))
+    f.key=conv.key;f.conv=conv;f.title:SetText(Z.Format.DistinctLabel(conv))
     if class then T.NameColor(f.title,class)else f.title:SetTextColor(T.Color('goldBright'))end
     f.sub:SetText(subLine(conv,person));N.state=nil
     local c=replyConversation(conv);f.replyKey=c and c.key or nil
@@ -326,7 +326,7 @@ function N.Toast(conv,message)
     N.burst=running and(N.burst or 1)+1 or carried+1
     local keepBody=running and N.state=='error'
     if not running or not N.Busy()then present(f,conv)end
-    local label=Z.Format.ConversationLabel(conv)
+    local label=Z.Format.DistinctLabel(conv)
     f.title:SetText(N.burst>1 and label..' ('..N.burst..')'or label)
     f.message=text
     if not keepBody then setBody(f,f.message)end

@@ -54,9 +54,11 @@ local function retentionSetter(view,key,label)
         else apply()end
     end
 end
+-- Below this row width a select field, slider or input stands under its label.
+local STACK_BELOW=440
 -- Every setting is read from and written to the live settings table; U.SetSetting lays the window out again.
 local function context()
-    return{tr=tr,default=function(key)return Z.Store.Defaults[key]end,
+    return{tr=tr,stackBelow=STACK_BELOW,default=function(key)return Z.Store.Defaults[key]end,
         read=function(key)return Z.store.settings[key]end,write=function(key,value)U.SetSetting(key,value)end,
         changed=function()U.RefreshSettings()end}
 end

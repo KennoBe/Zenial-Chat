@@ -23,6 +23,7 @@ end
 -- The Zenial layout has two faces: 'lines' for guild, group and channel chats (one text edge, a head line per block of
 -- one sender) and 'talk' for direct messages (quiet bubbles, the time beside them). The other layouts draw as chosen.
 local GUTTER,HEAD,BLOCK_GAP=36,17,7
+local TIME_GAP=8 -- always kept between a name and the time behind it, also when the name is cut
 local UNREAD=22
 local function faceOf(conv,s)
     if s.layoutStyle~='zenial'then return s.layoutStyle end
@@ -50,9 +51,10 @@ local function rowHeight(info,s)
     if s.layoutStyle=='compact'then return info.lead+(info.grouped and 1 or 16)+info.bodyHeight+10+3 end
     return info.lead+(info.grouped and 2 or 20)+info.bodyHeight+16+(s.timeFormat=='off'and not info.msg.unconfirmed and 6 or 14)
 end
-local function groupedWith(previous,msg,s)
+local function groupedWith(previous,msg,s,day)
     if msg.unconfirmed then return false end -- its mark stands in the line a grouped message leaves out
     if not s.groupMessages or s.layoutStyle=='classic'or not previous or previous.context or msg.context then return false end
+    if previous.day~=day then return false end -- also without the visible date line
     local last=previous.msg
     if last.unconfirmed or last.ownCharacter~=msg.ownCharacter or(last.raidWarning==true)~=(msg.raidWarning==true)then return false end
     return last.sender==msg.sender and(last.outgoing==true)==(msg.outgoing==true)and(tonumber(msg.at)or 0)-(tonumber(last.at)or 0)<=GROUP_SECONDS
@@ -72,7 +74,7 @@ local function addRow(u,msg,i,width,size,s)
     local info={bodyMax=bodyMax,bodyHeight=bodyHeight,dateHeight=dateHeight,day=day,msg=msg,plain=plain,at=msg.at,context=msg.context}
     info.face=face;info.unread=u.unreadFrom~=nil and u.unreadFrom==msg.id
     info.lead=dateHeight+(info.unread and UNREAD or 0)
-    info.grouped=info.lead==0 and groupedWith(previous,msg,s)
+    info.grouped=info.lead==0 and groupedWith(previous,msg,s,day)
     info.label=face=='talk'and not info.grouped and not msg.context and otherSelf(msg)
     info.height=rowHeight(info,s)
     u.rowInfo[i]=info;u.rowMessages[i]=msg
@@ -312,9 +314,9 @@ local function placeZenial(u,row,conv,msg,info,w,text,s,highlighted)
         if msg.raidWarning then label=label..' · '..Z.L('Schlachtzugswarnung','Raid warning')end
         row.author:SetText(zenialIcon(msg)..Z.PlayerLink(conv,msg,label));T.NameColor(row.author,s.classColors and class or nil)
         local stampWidth=stamp~=''and math.ceil(row.time:GetUnboundedStringWidth())+4 or 0
-        local nameWidth=math.min(math.ceil(row.author:GetUnboundedStringWidth())+8,math.max(60,w-GUTTER-stampWidth-12))
+        local nameWidth=math.min(math.ceil(row.author:GetUnboundedStringWidth())+2,math.max(60,w-GUTTER-stampWidth-TIME_GAP-4))
         T.Place(row.author,GUTTER,top,nameWidth,HEAD,row)
-        if stamp~=''then T.Place(row.time,GUTTER+nameWidth,top+3,stampWidth,13,row)end
+        if stamp~=''then T.Place(row.time,GUTTER+nameWidth+TIME_GAP,top+3,stampWidth,13,row)end
         local size=s.senderIcon=='none'and 0 or math.min(s.iconSize,24)
         row.icon:SetShown(size>0)
         if size>0 then T.SetSenderIcon(row.icon,s,conv,class,Z.store:Person(msg.sender));T.PlainIcon(row.icon,true);T.Place(row.icon,2,top+1,size,size,row)end
