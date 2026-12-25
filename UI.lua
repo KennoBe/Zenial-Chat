@@ -180,6 +180,9 @@ local function unitSpec(unit)
 end
 function U.MenuSpec(tag,context)
     if not(Z.ready and Z.store and Z.adapter)or type(context)~='table'then return nil end
+    -- Menus of the friends list get no entry: an addon entry there leaves the list tainted, and the game then blocks
+    -- its next refresh (C_BattleNet.SearchFriends). Menus of chat names carry no friendsList.
+    if context.friendsList~=nil then return nil end
     local a=Z.adapter
     if MENUS[tag]=='BN_WHISPER'then
         local tag2,account=a:Account(context.bnetIDAccount)
@@ -410,7 +413,7 @@ end
 function U.OpenWhisper(name)
     local native=Z.adapter:FullName(name,Z.adapter.me.realm)or name
     local c=Z.store:Ensure({kind='WHISPER',target=native,name=name,scope=Z.adapter.me.realm})
-    U.Select(c.key);U.input:SetFocus()
+    U.OpenFromMenu(c)
 end
 function U.ExportConversation(c)
     local text,shown,total=Z.Format.Export(c)
@@ -505,6 +508,22 @@ local function bnConversation(account,conv)
     if matches(current)then return current end
     for _,c in pairs(Z.store.conversations)do if matches(c)then return c end end
 end
+-- Left click on a name in this window: the whisper conversation opens here. The game's own whisper line is not used:
+-- opened from addon code it taints the shared chat line values, and the game then blocks its friends list
+-- (C_BattleNet.SearchFriends). Returns false for anything that is not a name link.
+function U.LinkWhisper(link)
+    local kind,name,account=link:match('^(%a+):([^:]+):?([^:]*)')
+    if kind~='player'and kind~='BNplayer'then return false end
+    if kind=='BNplayer'then
+        local tag,known=Z.adapter:Account(tonumber(account))
+        local c=bnConversation(account)or tag and{kind='BN_WHISPER',target=tag,name=known}
+        if c then U.OpenFromMenu(c)end
+        return true
+    end
+    name=Z.Plain(name)or''
+    if name~=''and not isOwnName(name)then U.OpenWhisper(name)end
+    return true
+end
 function U.LinkMenu(link,conv)
     if not Z.Safe(link)or type(link)~='string'then return false end
     local kind,rest=link:match('^(%a+):(.*)$')
@@ -521,11 +540,11 @@ function U.LinkMenu(link,conv)
         add(Z.L('Name kopieren','Copy name'),copy)
     elseif bn then
         local target=bnConversation(account,conv)
-        if target then add(Z.L('Flüstern','Whisper'),function()U.Select(target.key);U.input:SetFocus()end)end
+        if target then add(Z.L('Flüstern','Whisper'),function()U.OpenFromMenu(target)end)end
         add(Z.L('Name kopieren','Copy name'),copy)
     else
         add(Z.L('Flüstern','Whisper'),function()
-            if conv and conv.kind=='WHISPER'then U.Select(conv.key);U.input:SetFocus()else U.OpenWhisper(name)end
+            if conv and conv.kind=='WHISPER'then U.OpenFromMenu(conv)else U.OpenWhisper(name)end
         end)
         local invite=C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
         if type(invite)=='function'then add(Z.L('In Gruppe einladen','Invite to group'),function()Z.Call(invite,name)end)end
